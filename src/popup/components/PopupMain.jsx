@@ -1,0 +1,341 @@
+import { useState, useEffect } from "react";
+import { matchFields } from "../../core/matcher/engine.js";
+import { getProfileMeta } from "../../core/storage/vault.js";
+import { useProfile } from "../../shared/hooks/useProfile.js";
+import { PasswordInput } from "../../shared/components/PasswordInput.jsx";
+import { AutofillReviewPage } from "../pages/AutofillReviewPage.jsx";
+
+export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
+  const { profile, completion, unlockProfile } = useProfile(accessToken);
+  const [loading, setLoading] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
+  const [currentUrl, setCurrentUrl] = useState("");
+  const [unlocked, setUnlocked] = useState(false);
+  const [hasVault, setHasVault] = useState(false);
+  const [checkingVault, setCheckingVault] = useState(true);
+  const [vaultPassword, setVaultPassword] = useState("");
+  const [unlockError, setUnlockError] = useState("");
+  const [reviewing, setReviewing] = useState(false);
+  const [removedIndices, setRemovedIndices] = useState({});
+
+  useEffect(() => {
+    getProfileMeta()
+      .then((meta) => setHasVault(!!meta.hasProfile))
+      .catch(() => setHasVault(false))
+      .finally(() => setCheckingVault(false));
+
+    if (typeof chrome !== "undefined" && chrome.tabs) {
+      chrome.tabs
+        .query({ active: true, currentWindow: true })
+        .then(([tab]) => {
+          if (tab?.url) {
+            try {
+              setCurrentUrl(new URL(tab.url).hostname);
+            } catch {
+              // ignore invalid URLs
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  async function handleUnlockVault(e) {
+    e.preventDefault();
+    setUnlockError("");
+    setUnlocking(true);
+    try {
+      const loaded = await unlockProfile(vaultPassword);
+      if (!loaded) {
+        setUnlockError("No saved profile found. Open Dashboard to add your details first.");
+        return;
+      }
+      setUnlocked(true);
+      setHasVault(true);
+      setVaultPassword("");
+    } catch {
+      setUnlockError("Wrong encryption password.");
+    } finally {
+      setUnlocking(false);
+    }
+  }
+
+  async function inspectPage() {
+    if (!unlocked) {
+      setError("Please unlock your encrypted profile before inspecting this page.");
+      return;
+    }
+    setLoading(true);
+    setResult(null);
+    setRemovedIndices({});
+    setError("");
+    try {
+      if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+        throw new Error("Please open AutFill from the Chrome extension toolbar.");
+      }
+      const response = await chrome.runtime.sendMessage({ type: "INSPECT_ACTIVE_TAB" });
+      if (!response?.success) throw new Error(response?.error || "Inspection failed.");
+
+      const matched = matchFields(response.data?.fields || [], profile);
+      setResult({
+        ...response.data,
+        fields: matched,
+      });
+    } catch (err) {
+      setError(err.message || "Could not inspect page.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function executeAutofill(fieldMappings) {
+    const response = await chrome.runtime.sendMessage({
+      type: "EXECUTE_AUTOFILL",
+      fieldMappings,
+    });
+    if (!response?.success) {
+      throw new Error(response?.error || "Autofill failed.");
+    }
+    return response.data;
+  }
+
+  if (reviewing && result) {
+    return (
+      <div className="w-[380px] bg-white text-black">
+        <AutofillReviewPage
+          matchedFields={result.fields.filter((f) => !removedIndices[f.index])}
+          profile={profile}
+          accessToken={accessToken}
+          onExecute={executeAutofill}
+          onBack={() => setReviewing(false)}
+        />
+      </div>
+    );
+  }
+
+  const matchedFields =
+    result?.fields?.filter(
+      (f) =>
+        !removedIndices[f.index] &&
+        f.match?.profileKey &&
+        f.match?.value &&
+        f.match.value.toString().trim() !== ""
+    ) || [];
+  const highConfidence = matchedFields.filter((f) => f.match?.confidence === "high").length;
+  const totalMatched = matchedFields.length;
+
+  return (
+    <div className="w-[380px] bg-white text-black">
+      {/* Header */}
+      <div className="flex items-center justify-between px-4 py-3 border-b border-neutral-200">
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-md bg-black text-white flex items-center justify-center font-bold text-xs">
+            A
+          </div>
+          <span className="font-semibold text-black text-sm tracking-tight">AutFill</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onOpenDashboard()}
+            className="text-xs font-medium text-black border border-neutral-300 px-2.5 py-1 rounded-md hover:bg-neutral-100 transition-colors cursor-pointer"
+          >
+            Dashboard
+          </button>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="text-xs text-neutral-600 hover:text-black px-2 py-1 rounded-md hover:bg-neutral-100 transition-colors cursor-pointer"
+          >
+            Logout
+          </button>
+        </div>
+      </div>
+
+      <div className="p-4 space-y-3">
+        {/* Current site */}
+        {currentUrl && (
+          <div className="flex items-center justify-between text-xs text-neutral-600 bg-neutral-50 border border-neutral-200 px-3 py-2 rounded-md">
+            <div className="flex items-center gap-2 truncate">
+              <span className="w-1.5 h-1.5 rounded-full bg-black shrink-0" />
+              <span className="truncate font-mono text-[11px]">{currentUrl}</span>
+            </div>
+            {unlocked && (
+              <span className="text-[11px] text-black font-semibold shrink-0">
+                Profile {completion}%
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Vault unlock / create profile prompt */}
+        {!unlocked && !checkingVault && (
+          <div className="bg-neutral-50 border border-neutral-300 rounded-md p-3 space-y-2.5">
+            {hasVault ? (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-black">
+                    Unlock encrypted profile for autofill
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenDashboard("profile")}
+                    className="text-[11px] text-neutral-600 hover:text-black underline cursor-pointer"
+                  >
+                    Edit Profile
+                  </button>
+                </div>
+                <form onSubmit={handleUnlockVault} className="flex gap-1.5 items-center">
+                  <div className="flex-1">
+                    <PasswordInput
+                      value={vaultPassword}
+                      onChange={(e) => setVaultPassword(e.target.value)}
+                      placeholder="Enter password to unlock"
+                      className="px-2.5 py-1.5 text-xs bg-white text-black border border-neutral-300 rounded-md focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
+                      required
+                      autoFocus
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={unlocking}
+                    className="px-3 py-1.5 bg-black text-white text-xs font-medium rounded-md hover:bg-neutral-800 disabled:opacity-50 shrink-0 cursor-pointer"
+                  >
+                    {unlocking ? "..." : "Unlock"}
+                  </button>
+                </form>
+              </>
+            ) : (
+              <>
+                <div>
+                  <div className="text-xs font-semibold text-black">No profile created yet</div>
+                  <p className="text-[11px] text-neutral-600 mt-0.5">
+                    Create your encrypted personal profile to start autofilling forms.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenDashboard("profile")}
+                  className="w-full py-2 bg-black text-white text-xs font-medium rounded-md hover:bg-neutral-800 cursor-pointer"
+                >
+                  Create Profile
+                </button>
+              </>
+            )}
+            {unlockError && <div className="text-xs text-black font-medium">{unlockError}</div>}
+          </div>
+        )}
+
+        {/* Inspect button — gated until encrypted profile is unlocked */}
+        <button
+          type="button"
+          onClick={inspectPage}
+          disabled={loading || !unlocked}
+          className="w-full py-2.5 bg-black text-white text-sm font-medium rounded-md hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+        >
+          {loading ? "Inspecting..." : "Inspect This Page"}
+        </button>
+
+        {!unlocked && (
+          <p className="text-[11px] text-neutral-500 text-center">
+            Unlock your encrypted profile first to inspect and autofill forms.
+          </p>
+        )}
+
+        {error && (
+          <div className="text-xs text-black bg-neutral-100 border border-black p-2.5 rounded-md">
+            {error}
+          </div>
+        )}
+
+        {result && (
+          <div className="space-y-3">
+            {/* Stats */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="border border-neutral-200 bg-neutral-50 rounded-md p-2 text-center">
+                <div className="text-base font-bold text-black">{result.totalFields}</div>
+                <div className="text-[11px] text-neutral-500">Detected</div>
+              </div>
+              <div className="border border-neutral-200 bg-neutral-50 rounded-md p-2 text-center">
+                <div className="text-base font-bold text-black">{totalMatched}</div>
+                <div className="text-[11px] text-neutral-500">Matched</div>
+              </div>
+              <div className="border border-neutral-200 bg-neutral-50 rounded-md p-2 text-center">
+                <div className="text-base font-bold text-black">{highConfidence}</div>
+                <div className="text-[11px] text-neutral-500">High conf.</div>
+              </div>
+            </div>
+
+            {/* Field list preview — only matched fields with non-empty profile values */}
+            <div className="max-h-44 overflow-y-auto divide-y divide-neutral-100 border border-neutral-200 rounded-md">
+              {matchedFields.length === 0 ? (
+                <div className="py-4 px-3 text-center text-xs text-neutral-500">
+                  No matching profile values found for this page.
+                </div>
+              ) : (
+                matchedFields.map((field) => (
+                  <div
+                    key={field.index}
+                    className="flex items-center justify-between py-2 px-2.5 hover:bg-neutral-50"
+                  >
+                    <div className="min-w-0 pr-2">
+                      <div className="text-xs font-medium text-black truncate">{field.label}</div>
+                      <div className="text-[11px] text-neutral-500 truncate font-mono">
+                        &apos;{field.match.value}&apos;
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {field.match?.confidence === "high" && (
+                        <span className="text-[11px] bg-black text-white px-1.5 py-0.5 rounded">
+                          {field.match.score}%
+                        </span>
+                      )}
+                      {field.match?.confidence === "medium" && (
+                        <span className="text-[11px] bg-neutral-200 text-black px-1.5 py-0.5 rounded">
+                          {field.match.score}%
+                        </span>
+                      )}
+                      {field.match?.confidence === "low" && (
+                        <span className="text-[11px] border border-neutral-300 text-neutral-600 px-1.5 py-0.5 rounded">
+                          {field.match.score}%
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setRemovedIndices((prev) => ({ ...prev, [field.index]: true }))}
+                        aria-label={`Remove ${field.label}`}
+                        title="Remove from autofill"
+                        className="w-5 h-5 flex items-center justify-center rounded text-neutral-400 hover:text-black hover:bg-neutral-200 text-xs font-bold cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Autofill button */}
+            {result.totalFields > 0 && (
+              <button
+                type="button"
+                onClick={() => setReviewing(true)}
+                className="w-full py-2.5 bg-black text-white text-sm font-medium rounded-md hover:bg-neutral-800 transition-colors cursor-pointer"
+              >
+                Review &amp; Autofill ({totalMatched} matched)
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* User info */}
+        <div className="border-t border-neutral-200 pt-2.5 flex items-center justify-between">
+          <span className="text-[11px] text-neutral-500 truncate">{user?.email}</span>
+          <span className="text-[11px] text-neutral-400">Encrypted locally</span>
+        </div>
+      </div>
+    </div>
+  );
+}
