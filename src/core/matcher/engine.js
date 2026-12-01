@@ -96,7 +96,7 @@ export function matchSingleField(detectedField) {
  * @returns {Array} matches with suggested values
  */
 export function matchFields(detectedFields, profile) {
-  return detectedFields.map((field) => {
+  const results = detectedFields.map((field) => {
     const match = matchSingleField(field);
     const value = match.profileKey ? resolveProfileValue(profile, match.profileKey) : null;
 
@@ -111,6 +111,12 @@ export function matchFields(detectedFields, profile) {
       },
     };
   });
+
+  const matchedCount = results.filter((r) => r.match.profileKey && r.match.value !== "").length;
+  console.log(
+    `[matcher] Evaluated ${detectedFields.length} fields, matched=${matchedCount}`
+  );
+  return results;
 }
 
 /**

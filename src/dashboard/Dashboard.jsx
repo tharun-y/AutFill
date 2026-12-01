@@ -51,12 +51,14 @@ function AuthenticatedDashboard({
       try {
         await unlockProfile(sessionPassword);
         if (!cancelled) {
+          console.log("[Dashboard] Auto-unlocked profile vault");
           setEncryptionPassword(sessionPassword);
           setUnlocked(true);
           setUnlockNotice("");
         }
-      } catch {
+      } catch (err) {
         if (!cancelled) {
+          console.warn("[Dashboard] Auto-unlock failed:", err?.message || "decrypt error");
           setUnlocked(false);
           setUnlockNotice(
             "Could not unlock your existing profile with your current login password (for example, after a password reset). Enter your previous encryption password below to unlock it."

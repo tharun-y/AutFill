@@ -59,8 +59,10 @@ export function useProfile(accessToken, userEmail = null) {
         setSyncStatus("synced");
         setError(null);
         setLastSyncedAt(cloud.syncedAt || new Date().toISOString());
+        console.log(`[useProfile] Pulled cloud profile version=${aligned.version}`);
         return aligned;
       }
+      console.log(`[useProfile] Cloud profile up-to-date (cloud=${cloud.version}, local=${knownServerVersion})`);
       return null;
     },
     [accessToken, userEmail, updateCompletion]
@@ -183,6 +185,7 @@ export function useProfile(accessToken, userEmail = null) {
           return false;
         }
         if (!res.ok) {
+          console.warn(`[useProfile] Cloud sync failed status=${res.status}`);
           setSyncStatus("pending");
           return false;
         }
@@ -193,8 +196,10 @@ export function useProfile(accessToken, userEmail = null) {
         setSyncStatus("synced");
         setError(null);
         setLastSyncedAt(data.data?.syncedAt || new Date().toISOString());
+        console.log(`[useProfile] Cloud sync succeeded serverVersion=${data.data?.version}`);
         return true;
-      } catch {
+      } catch (err) {
+        console.warn("[useProfile] Cloud sync network error:", err?.message || err);
         setSyncStatus("pending");
         return false;
       }

@@ -43,6 +43,7 @@ async function sync(req, res) {
           { upsert: true, new: true, runValidators: true }
         );
 
+        console.log(`[profile] Created cloud profile user=${userId} version=${created.version}`);
         return success(
           res,
           { version: created.version, syncedAt: created.syncedAt },
@@ -108,13 +109,14 @@ async function sync(req, res) {
       );
     }
 
+    console.log(`[profile] Synced user=${userId} version=${profile.version}`);
     return success(
       res,
       { version: profile.version, syncedAt: profile.syncedAt },
       'Profile synced successfully'
     );
   } catch (err) {
-    console.error('profile sync error:', err.message);
+    console.error('[profile] Sync error:', err.message);
     return error(res, 'Failed to sync profile', 500);
   }
 }
@@ -129,9 +131,11 @@ async function fetch(req, res) {
 
     const profile = await Profile.findOne({ userId });
     if (!profile) {
+      console.log(`[profile] Fetch miss (404) user=${userId}`);
       return error(res, 'No profile found', 404);
     }
 
+    console.log(`[profile] Fetched user=${userId} version=${profile.version}`);
     return success(res, {
       encryptedData: profile.encryptedData,
       dataHash: profile.dataHash,
@@ -141,7 +145,7 @@ async function fetch(req, res) {
       deviceId: profile.deviceId,
     });
   } catch (err) {
-    console.error('profile fetch error:', err.message);
+    console.error('[profile] Fetch error:', err.message);
     return error(res, 'Failed to fetch profile', 500);
   }
 }
@@ -156,12 +160,14 @@ async function deleteProfile(req, res) {
     const result = await Profile.findOneAndDelete({ userId });
 
     if (!result) {
+      console.log(`[profile] Delete miss (404) user=${userId}`);
       return error(res, 'No profile found to delete', 404);
     }
 
+    console.log(`[profile] Deleted cloud profile user=${userId}`);
     return success(res, null, 'Profile deleted successfully');
   } catch (err) {
-    console.error('profile delete error:', err.message);
+    console.error('[profile] Delete error:', err.message);
     return error(res, 'Failed to delete profile', 500);
   }
 }

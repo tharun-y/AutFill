@@ -138,6 +138,7 @@ export async function saveProfile(profile, password, owner = null) {
   await dbPut(scopedKey("profile", owner), encrypted);
   await dbPut(scopedKey("profileVersion", owner), profile.version || 1);
   await dbPut(scopedKey("profileLastModified", owner), Date.now());
+  console.log(`[vault] Saved encrypted profile version=${profile.version || 1} hasOwner=${Boolean(owner)}`);
 }
 
 /**
@@ -150,8 +151,13 @@ export async function saveProfile(profile, password, owner = null) {
 export async function loadProfile(password, owner = null) {
   const norm = normalizeOwner(owner);
   const encrypted = await dbGet(scopedKey("profile", norm));
-  if (!encrypted) return null;
-  return decryptProfile(encrypted, password);
+  if (!encrypted) {
+    console.log(`[vault] No local encrypted profile found (hasOwner=${Boolean(norm)})`);
+    return null;
+  }
+  const decrypted = await decryptProfile(encrypted, password);
+  console.log(`[vault] Decrypted local profile version=${decrypted?.version || 1}`);
+  return decrypted;
 }
 
 /**
@@ -224,6 +230,7 @@ export async function clearVault(owner = null) {
   await dbDelete(scopedKey("profileLastModified", norm));
   await dbDelete(scopedKey("profileServerVersion", norm));
   await dbDelete(scopedKey("sessionWrapKey", norm));
+  console.log(`[vault] Cleared local vault (hasOwner=${Boolean(norm)})`);
 }
 
 /**

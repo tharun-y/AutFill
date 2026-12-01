@@ -22,11 +22,15 @@ async function postJson(url, body, fallbackError) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-  } catch {
+  } catch (err) {
+    console.error(`[useAuth] Network error POST ${url}:`, err?.message || err);
     throw new Error("Unable to reach the AutFill server. Please ensure the backend is running.");
   }
 
   const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    console.warn(`[useAuth] POST ${url} failed status=${res.status}: ${data?.message || fallbackError}`);
+  }
   return { res, data, errorMessage: extractErrorMessage(data, fallbackError) };
 }
 
@@ -103,9 +107,10 @@ export function useAuth() {
           if (secret) {
             setSessionPassword(secret);
           }
+          console.log(`[useAuth] Session loaded authenticated=${Boolean(loadedUser)} hasVaultSecret=${Boolean(secret)}`);
         }
-      } catch {
-        // silent fail — user not logged in
+      } catch (err) {
+        console.warn("[useAuth] loadSession failed:", err?.message || err);
       } finally {
         setLoading(false);
       }

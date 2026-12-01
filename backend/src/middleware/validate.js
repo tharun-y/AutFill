@@ -16,6 +16,7 @@ function validate(req, res, next) {
       message: e.msg,
     }));
     const summary = formatted.map((e) => e.message).join(' ');
+    console.warn(`[validate] 422 on ${req.method || ''} ${req.originalUrl || ''}: fields=${formatted.map((e) => e.field).join(',')}`);
     return error(res, summary || 'Validation failed', 422, formatted);
   }
 

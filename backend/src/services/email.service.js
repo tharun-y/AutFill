@@ -1,16 +1,100 @@
 'use strict';
 
+const https = require('https');
 const nodemailer = require('nodemailer');
 
 let customTransporter = null;
+let customBrevoSender = null;
 
 /**
  * Override transporter (used in automated tests without live SMTP traffic).
- * Pass null to restore default Brevo SMTP transporter behavior.
+ * Pass null to restore default Brevo SMTP/API behavior.
  * @param {object|null} transporter
  */
 function setTransporterForTesting(transporter) {
   customTransporter = transporter;
+}
+
+/**
+ * Override Brevo HTTPS sender (used in automated tests without live network calls).
+ * @param {Function|null} fn
+ */
+function setBrevoSenderForTesting(fn) {
+  customBrevoSender = fn;
+}
+
+function parseSender(fromHeader) {
+  const raw = String(fromHeader || '').trim();
+  const match = raw.match(/^(.+?)\s*<([^>]+)>$/);
+  if (match) {
+    return {
+      name: match[1].trim().replace(/^["']|["']$/g, '') || 'AutFill',
+      email: match[2].trim(),
+    };
+  }
+  return { name: 'AutFill', email: raw };
+}
+
+function getBrevoApiKey() {
+  const explicit = (process.env.BREVO_API_KEY || '').trim();
+  if (explicit && explicit !== 'your-brevo-api-key') {
+    return explicit;
+  }
+  const smtpPass = (process.env.SMTP_PASS || '').trim();
+  if (smtpPass.startsWith('xkeysib-')) {
+    return smtpPass;
+  }
+  return '';
+}
+
+function postBrevoEmail(apiKey, payload) {
+  if (customBrevoSender) {
+    return customBrevoSender(apiKey, payload);
+  }
+
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(payload);
+    const req = https.request(
+      {
+        hostname: 'api.brevo.com',
+        path: '/v3/smtp/email',
+        method: 'POST',
+        timeout: 10000,
+        headers: {
+          'api-key': apiKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+        },
+      },
+      (resp) => {
+        let data = '';
+        resp.on('data', (chunk) => {
+          data += chunk;
+        });
+        resp.on('end', () => {
+          if (resp.statusCode && resp.statusCode >= 200 && resp.statusCode < 300) {
+            return resolve(data ? JSON.parse(data) : {});
+          }
+          let detail = data;
+          try {
+            const parsed = JSON.parse(data);
+            detail = parsed.message || data;
+          } catch {
+            // keep raw string
+          }
+          reject(new Error(`Brevo API error (HTTP ${resp.statusCode}): ${detail}`));
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error('Brevo API request timed out'));
+    });
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
 }
 
 /**
@@ -26,7 +110,9 @@ function createTransporter() {
   const pass = process.env.SMTP_PASS;
 
   if (!user || !pass) {
-    throw new Error('Email service is not configured. Missing SMTP_USER or SMTP_PASS.');
+    throw new Error(
+      'Email service is not configured. Set BREVO_API_KEY (recommended on Render) or SMTP_USER + SMTP_PASS.'
+    );
   }
 
   return nodemailer.createTransport({
@@ -47,6 +133,66 @@ function getFromAddress() {
   return process.env.EMAIL_FROM || process.env.SMTP_USER;
 }
 
+async function deliverEmail({ to, subject, text, html }) {
+  const from = getFromAddress();
+  if (!from) {
+    console.error('[email] Missing EMAIL_FROM and SMTP_USER');
+    throw new Error('Email service is not configured. Missing EMAIL_FROM.');
+  }
+
+  if (customTransporter) {
+    await customTransporter.sendMail({ from, to, subject, text, html });
+    return;
+  }
+
+  const recipientDomain = String(to || '').split('@')[1] || 'unknown';
+  const brevoApiKey = getBrevoApiKey();
+  if (brevoApiKey) {
+    const sender = parseSender(from);
+    if (!sender.email || !sender.email.includes('@')) {
+      console.error('[email] Invalid EMAIL_FROM address format');
+      throw new Error('EMAIL_FROM must contain a valid verified sender email address.');
+    }
+    console.log(`[email] Sending via Brevo HTTPS API (sender=${sender.email}, toDomain=${recipientDomain}, subject="${subject}")`);
+    try {
+      const resp = await postBrevoEmail(brevoApiKey, {
+        sender,
+        to: [{ email: to }],
+        subject,
+        textContent: text,
+        htmlContent: html,
+      });
+      console.log(`[email] Brevo HTTPS API accepted message (messageId=${resp?.messageId || 'n/a'})`);
+    } catch (err) {
+      console.error('[email] Brevo HTTPS API failed:', {
+        message: err.message,
+        code: err.code,
+      });
+      throw err;
+    }
+    return;
+  }
+
+  const host = process.env.SMTP_HOST || 'smtp-relay.brevo.com';
+  const port = Number(process.env.SMTP_PORT || 587);
+  console.log(`[email] Sending via SMTP (host=${host}, port=${port}, toDomain=${recipientDomain}, subject="${subject}")`);
+  try {
+    const transporter = createTransporter();
+    const info = await transporter.sendMail({ from, to, subject, text, html });
+    console.log(`[email] SMTP sent successfully (messageId=${info?.messageId || 'n/a'})`);
+  } catch (err) {
+    console.error('[email] SMTP send failed:', {
+      host,
+      port,
+      code: err.code,
+      responseCode: err.responseCode,
+      command: err.command,
+      message: err.message,
+    });
+    throw err;
+  }
+}
+
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, '&amp;')
@@ -64,12 +210,6 @@ function escapeHtml(str) {
  * @param {number} [expiryMinutes=10]
  */
 async function sendVerificationOtpEmail(toEmail, otp, expiryMinutes = 10) {
-  const transporter = createTransporter();
-  const from = getFromAddress();
-  if (!from) {
-    throw new Error('Email service is not configured. Missing EMAIL_FROM.');
-  }
-
   const safeOtp = escapeHtml(otp);
   const text = [
     'AutFill - Email Verification',
@@ -102,8 +242,7 @@ async function sendVerificationOtpEmail(toEmail, otp, expiryMinutes = 10) {
     </div>
   `;
 
-  await transporter.sendMail({
-    from,
+  await deliverEmail({
     to: toEmail,
     subject: 'AutFill — Verify your email address',
     text,
@@ -112,19 +251,13 @@ async function sendVerificationOtpEmail(toEmail, otp, expiryMinutes = 10) {
 }
 
 /**
- * Send a single-use password reset link via Brevo SMTP.
+ * Send a single-use password reset link via Brevo SMTP or Brevo HTTPS API.
  * Never logs the reset URL or token.
  * @param {string} toEmail
  * @param {string} resetUrl
  * @param {number} [expiryMinutes=15]
  */
 async function sendPasswordResetEmail(toEmail, resetUrl, expiryMinutes = 15) {
-  const transporter = createTransporter();
-  const from = getFromAddress();
-  if (!from) {
-    throw new Error('Email service is not configured. Missing EMAIL_FROM.');
-  }
-
   const safeUrl = escapeHtml(resetUrl);
   const text = [
     'AutFill - Password Reset Request',
@@ -164,8 +297,7 @@ async function sendPasswordResetEmail(toEmail, resetUrl, expiryMinutes = 15) {
     </div>
   `;
 
-  await transporter.sendMail({
-    from,
+  await deliverEmail({
     to: toEmail,
     subject: 'AutFill — Reset your password',
     text,
@@ -177,4 +309,6 @@ module.exports = {
   sendVerificationOtpEmail,
   sendPasswordResetEmail,
   setTransporterForTesting,
+  setBrevoSenderForTesting,
+  parseSender,
 };

@@ -21,7 +21,10 @@ const {
   maskEmail,
 } = require("../../backend/src/services/auth.service.js");
 const {
+  sendVerificationOtpEmail,
   setTransporterForTesting,
+  setBrevoSenderForTesting,
+  parseSender,
 } = require("../../backend/src/services/email.service.js");
 const {
   verifyEmailValidator,
@@ -344,5 +347,41 @@ describe("Email Verification & Password Reset Flows", () => {
     await authController.login({ body: { email, password: newPassword } }, newLoginRes);
     assert.equal(newLoginRes.statusCode, 200);
     assert.ok(newLoginRes.body.data.accessToken);
+  });
+
+  it("sends emails via Brevo HTTPS API when BREVO_API_KEY is configured", async () => {
+    setTransporterForTesting(null);
+    const prevKey = process.env.BREVO_API_KEY;
+    const prevFrom = process.env.EMAIL_FROM;
+    const calls = [];
+
+    process.env.BREVO_API_KEY = "xkeysib-test-api-key";
+    process.env.EMAIL_FROM = "AutFill <noreply@autfill.test>";
+    setBrevoSenderForTesting(async (apiKey, payload) => {
+      calls.push({ apiKey, payload });
+      return { messageId: "brevo-https-1" };
+    });
+
+    try {
+      assert.deepEqual(parseSender("AutFill <noreply@autfill.test>"), {
+        name: "AutFill",
+        email: "noreply@autfill.test",
+      });
+      await sendVerificationOtpEmail("new.user@example.com", "654321", 10);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].apiKey, "xkeysib-test-api-key");
+      assert.deepEqual(calls[0].payload.sender, {
+        name: "AutFill",
+        email: "noreply@autfill.test",
+      });
+      assert.deepEqual(calls[0].payload.to, [{ email: "new.user@example.com" }]);
+      assert.match(calls[0].payload.textContent, /654321/);
+    } finally {
+      setBrevoSenderForTesting(null);
+      if (prevKey === undefined) delete process.env.BREVO_API_KEY;
+      else process.env.BREVO_API_KEY = prevKey;
+      if (prevFrom === undefined) delete process.env.EMAIL_FROM;
+      else process.env.EMAIL_FROM = prevFrom;
+    }
   });
 });

@@ -308,12 +308,14 @@ export function ProfilePage({
     setSaveMsg("");
     try {
       const saved = await saveProfileData(profile, encryptionPassword);
+      console.log(`[ProfilePage] Profile save complete synced=${saved?._synced !== false}`);
       setSaveMsg(
         saved?._synced === false
           ? "Saved locally (cloud sync pending)."
           : "Profile saved and synced."
       );
-    } catch {
+    } catch (err) {
+      console.error("[ProfilePage] Save error:", err?.message || err);
       setSaveMsg("Failed to save profile.");
     } finally {
       setSaving(false);

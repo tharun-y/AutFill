@@ -4,6 +4,7 @@
     return;
   }
   globalThis.__AUTFILL_INSPECTOR_INSTALLED = true;
+  console.log("[AutFill Content] Inspector initialized");
 
   /**
    * Extract the human-readable label of a field.
@@ -346,8 +347,10 @@
     if (message.type === "AUTFILL_INSPECT_PAGE") {
       try {
         const result = inspectPage();
+        console.log(`[AutFill Content] Inspected page: totalFields=${result.totalFields}`);
         sendResponse(result);
       } catch (error) {
+        console.error("[AutFill Content] Inspect error:", error.message);
         sendResponse({ error: error.message });
       }
       return true;
@@ -362,8 +365,12 @@
         }
         const results = autofillFields(fieldMappings);
         const successCount = results.filter((r) => r.success).length;
+        console.log(
+          `[AutFill Content] Executed autofill: requested=${fieldMappings.length}, filled=${successCount}`
+        );
         sendResponse({ success: true, results, successCount });
       } catch (error) {
+        console.error("[AutFill Content] Execute error:", error.message);
         sendResponse({ success: false, error: error.message });
       }
       return true;

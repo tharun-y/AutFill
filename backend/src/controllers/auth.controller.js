@@ -86,9 +86,12 @@ function buildResetUrl(req, rawToken) {
  */
 async function register(req, res) {
   let createdUserId = null;
+  let step = 'start';
   try {
     const { email, password } = req.body;
+    const masked = maskEmail(email);
 
+    step = 'check_existing';
     const existing = await User.findOne({ email }).select(
       '+passwordHash +emailVerificationLastSentAt'
     );
@@ -96,6 +99,7 @@ async function register(req, res) {
       if (!existing.isVerified) {
         const samePassword = await existing.comparePassword(password);
         if (samePassword) {
+          console.log(`[register] Existing unverified account (same password) for ${masked}`);
           return error(
             res,
             'Account already exists and is pending email verification. Please verify your email or request a new OTP.',
@@ -116,6 +120,7 @@ async function register(req, res) {
           }
         }
 
+        step = 'replace_unverified_otp';
         const freshOtp = generateOtp();
         existing.passwordHash = password;
         existing.emailVerificationOtpHash = await hashOtp(freshOtp);
@@ -124,10 +129,12 @@ async function register(req, res) {
         );
         existing.emailVerificationOtpAttempts = 0;
 
+        step = 'send_verification_email_existing';
         await sendVerificationOtpEmail(existing.email, freshOtp, OTP_EXPIRY_MINUTES);
         existing.emailVerificationLastSentAt = new Date();
         await existing.save();
 
+        console.log(`[register] Re-issued OTP for unverified account ${masked}`);
         return success(
           res,
           {
@@ -140,13 +147,16 @@ async function register(req, res) {
           201
         );
       }
+      console.log(`[register] Email already verified: ${masked}`);
       return error(res, 'Email already in use', 409);
     }
 
+    step = 'hash_otp';
     const otp = generateOtp();
     const otpHash = await hashOtp(otp);
 
     // passwordHash pre-save hook hashes the value set here
+    step = 'save_user';
     const user = new User({
       email,
       passwordHash: password,
@@ -160,7 +170,9 @@ async function register(req, res) {
     await user.save();
     createdUserId = user._id;
 
+    step = 'send_verification_email';
     await sendVerificationOtpEmail(user.email, otp, OTP_EXPIRY_MINUTES);
+    console.log(`[register] User created & OTP email sent for ${masked}`);
 
     return success(
       res,
@@ -175,12 +187,21 @@ async function register(req, res) {
     );
   } catch (err) {
     if (createdUserId) {
-      await User.findByIdAndDelete(createdUserId).catch(() => {});
+      await User.findByIdAndDelete(createdUserId).catch((delErr) => {
+        console.error('[register] Failed to roll back user after error:', delErr.message);
+      });
     }
     if (err.code === 11000) {
+      console.warn('[register] Duplicate email race (11000)');
       return error(res, 'Email already in use', 409);
     }
-    console.error('register error:', err.message);
+    console.error(`[register] Failed at step="${step}":`, {
+      name: err.name,
+      code: err.code,
+      responseCode: err.responseCode,
+      command: err.command,
+      message: err.message,
+    });
     return error(
       res,
       'Unable to complete registration and send verification email. Please try again.',
@@ -263,9 +284,10 @@ async function verifyEmail(req, res) {
     user.lastLoginAt = new Date();
     await user.save();
 
+    console.log(`[verifyEmail] Verified user=${maskEmail(user.email)}`);
     return sendTokens(res, { accessToken, refreshToken }, user);
   } catch (err) {
-    console.error('verifyEmail error:', err.message);
+    console.error('[verifyEmail] Error:', err.message);
     return error(res, 'Email verification failed', 500);
   }
 }
@@ -327,7 +349,12 @@ async function resendOtp(req, res) {
       'A new verification code has been sent to your email.'
     );
   } catch (err) {
-    console.error('resendOtp error:', err.message);
+    console.error('[resendOtp] Error:', {
+      name: err.name,
+      code: err.code,
+      responseCode: err.responseCode,
+      message: err.message,
+    });
     return error(res, 'Failed to resend verification code', 500);
   }
 }
@@ -342,15 +369,18 @@ async function login(req, res) {
     // Explicitly select passwordHash (select:false by default)
     const user = await User.findOne({ email }).select('+passwordHash +refreshTokenHash');
     if (!user || !user.isActive) {
+      console.warn(`[login] Rejected unknown/inactive user=${maskEmail(email)}`);
       return error(res, 'Invalid credentials', 401);
     }
 
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
+      console.warn(`[login] Invalid password for user=${maskEmail(email)}`);
       return error(res, 'Invalid credentials', 401);
     }
 
     if (!user.isVerified) {
+      console.log(`[login] Blocked unverified user=${maskEmail(email)}`);
       return error(
         res,
         'Please verify your email address with the 6-digit OTP before signing in.',
@@ -364,9 +394,10 @@ async function login(req, res) {
     user.lastLoginAt = new Date();
     await user.save();
 
+    console.log(`[login] Success user=${maskEmail(email)}`);
     return sendTokens(res, { accessToken, refreshToken }, user);
   } catch (err) {
-    console.error('login error:', err.message);
+    console.error('[login] Error:', err.message);
     return error(res, 'Login failed', 500);
   }
 }
@@ -413,7 +444,12 @@ async function forgotPassword(req, res) {
 
     return success(res, null, genericMessage);
   } catch (err) {
-    console.error('forgotPassword error:', err.message);
+    console.error('[forgotPassword] Error:', {
+      name: err.name,
+      code: err.code,
+      responseCode: err.responseCode,
+      message: err.message,
+    });
     return error(res, 'Unable to process password reset request right now.', 500);
   }
 }
@@ -515,13 +551,14 @@ async function resetPassword(req, res) {
     user.refreshTokenHash = null; // Invalidate all existing refresh tokens
     await user.save();
 
+    console.log(`[resetPassword] Password reset completed for user=${maskEmail(user.email)}`);
     return success(
       res,
       null,
       'Password reset successful. Please sign in with your new password.'
     );
   } catch (err) {
-    console.error('resetPassword error:', err.message);
+    console.error('[resetPassword] Error:', err.message);
     return error(res, 'Failed to reset password', 500);
   }
 }
@@ -561,9 +598,10 @@ async function refresh(req, res) {
     user.refreshTokenHash = await hashRefreshToken(tokens.refreshToken);
     await user.save();
 
+    console.log(`[refresh] Rotated tokens for user=${user._id}`);
     return sendTokens(res, tokens, user);
   } catch (err) {
-    console.error('refresh error:', err.message);
+    console.error('[refresh] Error:', err.message);
     return error(res, 'Token refresh failed', 500);
   }
 }
@@ -651,9 +689,10 @@ async function changePassword(req, res) {
     user.refreshTokenHash = await hashRefreshToken(refreshToken);
     await user.save();
 
+    console.log(`[changePassword] Updated password for user=${maskEmail(user.email)}`);
     return sendTokens(res, { accessToken, refreshToken }, user);
   } catch (err) {
-    console.error('changePassword error:', err.message);
+    console.error('[changePassword] Error:', err.message);
     return error(res, 'Failed to update password', 500);
   }
 }

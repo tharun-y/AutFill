@@ -77,6 +77,17 @@ if (!isDev && configuredExtensionOrigins.size === 0 && process.env.NODE_ENV !== 
     '⚠️  EXTENSION_ID is not configured; allowing any chrome-extension:// origin until EXTENSION_ID is set.'
   );
 }
+if (!isDev && process.env.NODE_ENV !== 'test' && !process.env.BREVO_API_KEY) {
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    console.warn(
+      '⚠️  Email service is not configured (missing BREVO_API_KEY and SMTP_USER/SMTP_PASS). Registration and password reset emails will fail.'
+    );
+  } else {
+    console.warn(
+      'ℹ️  Using SMTP for email. Note: Render free web services block outbound SMTP ports (25/465/587); set BREVO_API_KEY to send via HTTPS (port 443).'
+    );
+  }
+}
 
 const corsOptions = {
   origin: (origin, callback) => {
@@ -93,6 +104,7 @@ const corsOptions = {
         if (extOrigins.has(normalizedOrigin)) {
           return callback(null, true);
         }
+        console.warn(`[CORS] Rejected unconfigured extension origin: ${normalizedOrigin}`);
         const corsError = new Error('CORS: extension origin not allowed');
         corsError.status = 403;
         return callback(corsError);
@@ -102,6 +114,7 @@ const corsOptions = {
     }
 
     if (allowedOrigins.has(normalizedOrigin)) return callback(null, true);
+    console.warn(`[CORS] Rejected origin: ${normalizedOrigin}`);
     const corsError = new Error('CORS: origin not allowed');
     corsError.status = 403;
     return callback(corsError);
@@ -162,10 +175,10 @@ app.use((_req, res) => {
 
 // ─── Global Error Handler ─────────────────────────────────────────────────────
 // eslint-disable-next-line no-unused-vars
-app.use((err, _req, res, _next) => {
+app.use((err, req, res, _next) => {
   // Never expose stack traces in production
   const message = isDev ? err.message : err.status === 403 ? err.message : 'Internal server error';
-  console.error('Unhandled error:', isDev ? err : err.message);
+  console.error(`[server] Unhandled error on ${req.method} ${req.originalUrl}:`, isDev ? err : err.message);
   return error(res, message, err.status || 500);
 });
 
@@ -174,7 +187,14 @@ async function bootstrap() {
   try {
     await connectDB();
     app.listen(PORT, () => {
-      console.log(`🚀 AutFill backend running on port ${PORT} [${process.env.NODE_ENV}]`);
+      const emailMode = process.env.BREVO_API_KEY
+        ? 'brevo-https-api'
+        : process.env.SMTP_USER && process.env.SMTP_PASS
+        ? `smtp(${process.env.SMTP_HOST || 'smtp-relay.brevo.com'}:${process.env.SMTP_PORT || 587})`
+        : 'unconfigured';
+      console.log(
+        `🚀 AutFill backend running on port ${PORT} [${process.env.NODE_ENV}] email=${emailMode} appBaseUrl=${process.env.APP_BASE_URL || '(unset)'} extOrigins=${configuredExtensionOrigins.size}`
+      );
     });
   } catch (err) {
     console.error('❌ Failed to start server:', err.message);

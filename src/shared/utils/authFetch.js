@@ -38,6 +38,7 @@ export async function refreshAccessTokenSingleFlight() {
       });
 
       if (!res.ok) {
+        console.warn(`[authFetch] Refresh failed status=${res.status}`);
         if (res.status === 401 && typeof chrome !== "undefined" && chrome.storage) {
           await chrome.storage.session?.remove(["accessToken"]).catch(() => {});
           await chrome.storage.local?.remove(["refreshToken"]).catch(() => {});
@@ -56,8 +57,10 @@ export async function refreshAccessTokenSingleFlight() {
           await chrome.storage.local?.set({ refreshToken: newRefreshToken }).catch(() => {});
         }
       }
+      console.log("[authFetch] Token refreshed successfully");
       return newAccessToken;
-    } catch {
+    } catch (err) {
+      console.error("[authFetch] Refresh error:", err?.message || err);
       return null;
     } finally {
       refreshInFlight = null;
@@ -91,10 +94,14 @@ export async function authorizedFetch(url, options = {}, tokenOverride = null) {
     return res;
   }
 
+  console.warn(`[authFetch] 401 on ${options.method || "GET"} ${url}; attempting token refresh`);
   const freshToken = await refreshAccessTokenSingleFlight();
   if (!freshToken) {
+    console.warn("[authFetch] Token refresh unavailable; returning 401");
     return res;
   }
 
-  return fetch(url, buildInit(freshToken));
+  const retryRes = await fetch(url, buildInit(freshToken));
+  console.log(`[authFetch] Retry status=${retryRes.status} for ${url}`);
+  return retryRes;
 }

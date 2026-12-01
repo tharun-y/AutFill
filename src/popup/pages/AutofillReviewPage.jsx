@@ -109,12 +109,14 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || "AI suggestion failed.");
       const suggestedKey = json.data?.suggestion || json.data?.profileKey;
+      console.log(`[AutofillReview] AI suggestion source=${json.data?.source} key=${suggestedKey}`);
       if (suggestedKey && FIELD_DICTIONARY[suggestedKey]) {
         handleChangeMapping(field.index, suggestedKey);
       } else {
         setError(`No matching profile field found for "${field.label}".`);
       }
     } catch (err) {
+      console.error("[AutofillReview] AI suggest error:", err.message);
       setError(err.message || "AI suggestion unavailable.");
     } finally {
       setAiLoadingIndex(null);

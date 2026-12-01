@@ -126,11 +126,13 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
       if (!response?.success) throw new Error(response?.error || "Inspection failed.");
 
       const matched = matchFields(response.data?.fields || [], profile);
+      console.log(`[Popup] Page inspected: totalFields=${response.data?.totalFields ?? 0}`);
       setResult({
         ...response.data,
         fields: matched,
       });
     } catch (err) {
+      console.error("[Popup] Inspect error:", err.message);
       setError(err.message || "Could not inspect page.");
     } finally {
       setLoading(false);
@@ -138,13 +140,16 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
   }
 
   async function executeAutofill(fieldMappings) {
+    console.log(`[Popup] Executing autofill count=${fieldMappings.length}`);
     const response = await chrome.runtime.sendMessage({
       type: "EXECUTE_AUTOFILL",
       fieldMappings,
     });
     if (!response?.success) {
+      console.error("[Popup] Autofill execution failed:", response?.error);
       throw new Error(response?.error || "Autofill failed.");
     }
+    console.log(`[Popup] Autofill executed successCount=${response.data?.successCount ?? 0}`);
     return response.data;
   }
 

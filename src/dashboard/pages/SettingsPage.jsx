@@ -43,11 +43,13 @@ export function SettingsPage({
     setChangingPw(true);
     try {
       await onChangePassword(currentPassword, newPassword);
+      console.log("[SettingsPage] Password changed and profile re-encrypted");
       setCurrentPassword("");
       setNewPassword("");
       setConfirmNewPassword("");
       setPwMsg("Password updated everywhere (account and encrypted profile).");
     } catch (err) {
+      console.error("[SettingsPage] Password change failed:", err?.message);
       setPwErr(err.message || "Unable to update password.");
     } finally {
       setChangingPw(false);
@@ -67,8 +69,10 @@ export function SettingsPage({
       link.download = `autfill-backup-${new Date().toISOString().slice(0, 10)}.json`;
       link.click();
       URL.revokeObjectURL(url);
+      console.log("[SettingsPage] Exported encrypted backup");
       setStatusMsg("Encrypted backup downloaded.");
     } catch (err) {
+      console.error("[SettingsPage] Backup export failed:", err?.message);
       setErrorMsg(err.message || "Unable to export backup.");
     }
   }
@@ -80,9 +84,11 @@ export function SettingsPage({
     setStatusMsg("");
     try {
       await onDeleteProfile();
+      console.log("[SettingsPage] Deleted local and cloud profile");
       setConfirmDelete(false);
       setStatusMsg("Your local and cloud profile data has been deleted.");
     } catch (err) {
+      console.error("[SettingsPage] Delete profile failed:", err?.message);
       setErrorMsg(err.message || "Failed to delete profile data.");
     } finally {
       setBusy(false);

@@ -83,6 +83,7 @@ async function classifyField(req, res) {
 
     // Never classify sensitive fields
     if (isSensitiveField(meta)) {
+      console.log('[ai] Sensitive field skipped by policy');
       return success(res, { suggestion: 'unknown', source: 'policy' });
     }
 
@@ -90,6 +91,7 @@ async function classifyField(req, res) {
 
     if (!groqApiKey || groqApiKey === 'your-groq-api-key-optional') {
       const suggestion = localClassify(meta);
+      console.log(`[ai] Classified via local heuristic -> ${suggestion}`);
       return success(res, { suggestion, source: 'heuristic' });
     }
 
@@ -111,14 +113,15 @@ Respond with ONLY the single field name or unknown. No explanation.`;
     try {
       const raw = (await callGroq(groqApiKey, prompt)).trim();
       const suggestion = VALID_PROFILE_KEYS.has(raw) ? raw : 'unknown';
+      console.log(`[ai] Classified via Groq -> ${suggestion}`);
       return success(res, { suggestion, source: 'groq' });
     } catch (groqErr) {
-      console.warn('Groq unavailable, falling back to local heuristic:', groqErr.message);
+      console.warn('[ai] Groq unavailable, falling back to local heuristic:', groqErr.message);
       const suggestion = localClassify(meta);
       return success(res, { suggestion, source: 'heuristic-fallback' });
     }
   } catch (err) {
-    console.error('classifyField error:', err.message);
+    console.error('[ai] classifyField error:', err.message);
     return error(res, 'Field classification failed', 500);
   }
 }
