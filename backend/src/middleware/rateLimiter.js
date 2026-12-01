@@ -32,4 +32,48 @@ const authLimiter = rateLimit({
   skipSuccessfulRequests: false,
 });
 
-module.exports = { apiLimiter, authLimiter };
+/**
+ * OTP resend rate limiter: 5 requests per 15 minutes per IP.
+ */
+const otpResendLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many OTP requests. Please try again later.',
+  },
+});
+
+/**
+ * Password reset rate limiter: 5 requests per 15 minutes per IP.
+ */
+const passwordResetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many password reset requests. Please try again later.',
+  },
+});
+
+/**
+ * AI classification rate limiter: 60 requests per 15 minutes per authenticated user (or IP).
+ * Kept separate from authLimiter so classifying form fields never locks out login/register.
+ */
+const aiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 60,
+  keyGenerator: (req) => req.user?.id || req.ip,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many AI classification requests. Please try again shortly.',
+  },
+});
+
+module.exports = { apiLimiter, authLimiter, otpResendLimiter, passwordResetLimiter, aiLimiter };

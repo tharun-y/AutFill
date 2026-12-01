@@ -1,7 +1,13 @@
 import { useState } from "react";
 import { PasswordInput } from "../../shared/components/PasswordInput.jsx";
 
-export function LoginForm({ onLogin, onSwitchToRegister }) {
+export function LoginForm({
+  onLogin,
+  onSwitchToRegister,
+  onForgotPassword,
+  onRequiresVerification,
+  notice = "",
+}) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -25,6 +31,10 @@ export function LoginForm({ onLogin, onSwitchToRegister }) {
     try {
       await onLogin(trimmedEmail, password);
     } catch (err) {
+      if (err?.requiresVerification && onRequiresVerification) {
+        onRequiresVerification(err.email || trimmedEmail, password);
+        return;
+      }
       setError(err.message || "Sign in failed. Please try again.");
     } finally {
       setLoading(false);
@@ -32,7 +42,7 @@ export function LoginForm({ onLogin, onSwitchToRegister }) {
   }
 
   return (
-    <div className="w-[380px] bg-white text-black p-6">
+    <div className="w-full max-w-[380px] bg-white text-black p-6">
       <div className="flex items-center gap-3 pb-5 mb-5 border-b border-neutral-200">
         <div className="w-9 h-9 rounded-md bg-black text-white flex items-center justify-center font-bold text-base tracking-tight">
           A
@@ -66,9 +76,20 @@ export function LoginForm({ onLogin, onSwitchToRegister }) {
         </div>
 
         <div>
-          <label htmlFor="login-password" className="block text-xs font-medium text-neutral-800 mb-1.5">
-            Password
-          </label>
+          <div className="flex items-center justify-between mb-1.5">
+            <label htmlFor="login-password" className="block text-xs font-medium text-neutral-800">
+              Password
+            </label>
+            {onForgotPassword && (
+              <button
+                type="button"
+                onClick={() => onForgotPassword(email.trim())}
+                className="text-[11px] font-medium text-neutral-600 hover:text-black hover:underline cursor-pointer"
+              >
+                Forgot password?
+              </button>
+            )}
+          </div>
           <PasswordInput
             id="login-password"
             value={password}
@@ -78,6 +99,12 @@ export function LoginForm({ onLogin, onSwitchToRegister }) {
             required
           />
         </div>
+
+        {notice && !error && (
+          <div className="text-xs text-black bg-neutral-50 border border-neutral-300 px-3 py-2 rounded-md">
+            {notice}
+          </div>
+        )}
 
         {error && (
           <div className="text-xs text-black bg-neutral-100 border border-black px-3 py-2 rounded-md">

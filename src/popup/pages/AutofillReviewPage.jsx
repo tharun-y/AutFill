@@ -2,6 +2,7 @@ import { useState } from "react";
 import { FIELD_DICTIONARY } from "../../core/mapping/fieldDictionary.js";
 import { resolveProfileValue } from "../../core/matcher/engine.js";
 import { API_ENDPOINTS } from "../../shared/constants/api.js";
+import { authorizedFetch } from "../../shared/utils/authFetch.js";
 
 const CONFIDENCE_COLORS = {
   high: "bg-black text-white",
@@ -22,7 +23,11 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
   const [selected, setSelected] = useState(() => {
     const init = {};
     matchedFields.forEach((field) => {
-      if (field.match?.profileKey && field.match?.confidence === "high" && field.match?.value) {
+      if (
+        field.match?.profileKey &&
+        (field.match?.confidence === "high" || field.match?.confidence === "medium") &&
+        field.match?.value
+      ) {
         init[field.index] = true;
       }
     });
@@ -83,25 +88,31 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
     setAiLoadingIndex(field.index);
     setError("");
     try {
-      const res = await fetch(API_ENDPOINTS.AI.CLASSIFY, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
+      const res = await authorizedFetch(
+        API_ENDPOINTS.AI.CLASSIFY,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            label: field.label,
+            placeholder: field.placeholder,
+            name: field.name,
+            id: field.id,
+            type: field.type,
+            autocomplete: field.autocomplete,
+          }),
         },
-        body: JSON.stringify({
-          label: field.label,
-          placeholder: field.placeholder,
-          name: field.name,
-          id: field.id,
-          type: field.type,
-        }),
-      });
+        accessToken
+      );
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || "AI suggestion failed.");
       const suggestedKey = json.data?.suggestion || json.data?.profileKey;
       if (suggestedKey && FIELD_DICTIONARY[suggestedKey]) {
         handleChangeMapping(field.index, suggestedKey);
+      } else {
+        setError(`No matching profile field found for "${field.label}".`);
       }
     } catch (err) {
       setError(err.message || "AI suggestion unavailable.");

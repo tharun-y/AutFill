@@ -18,7 +18,12 @@ function verifyToken(req, res, next) {
   const token = authHeader.slice(7); // Remove "Bearer " prefix
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, {
+      algorithms: ['HS256'],
+    });
+    if (decoded.tokenType === 'refresh') {
+      return error(res, 'Invalid token type', 401, { code: 'INVALID_TOKEN' });
+    }
     req.user = { id: decoded.sub, email: decoded.email };
     return next();
   } catch (err) {

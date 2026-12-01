@@ -1,19 +1,25 @@
-const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
+export const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/+$/, "");
 
 export const API_ENDPOINTS = {
   AUTH: {
-    REGISTER: `${BASE_URL}/api/auth/register`,
-    LOGIN: `${BASE_URL}/api/auth/login`,
-    REFRESH: `${BASE_URL}/api/auth/refresh`,
-    LOGOUT: `${BASE_URL}/api/auth/logout`,
-    ME: `${BASE_URL}/api/auth/me`,
+    REGISTER: `${API_BASE}/api/auth/register`,
+    VERIFY_EMAIL: `${API_BASE}/api/auth/verify-email`,
+    RESEND_OTP: `${API_BASE}/api/auth/resend-otp`,
+    LOGIN: `${API_BASE}/api/auth/login`,
+    FORGOT_PASSWORD: `${API_BASE}/api/auth/forgot-password`,
+    VALIDATE_RESET_TOKEN: `${API_BASE}/api/auth/reset-password/validate`,
+    RESET_PASSWORD: `${API_BASE}/api/auth/reset-password`,
+    CHANGE_PASSWORD: `${API_BASE}/api/auth/change-password`,
+    REFRESH: `${API_BASE}/api/auth/refresh`,
+    LOGOUT: `${API_BASE}/api/auth/logout`,
+    ME: `${API_BASE}/api/auth/me`,
   },
   PROFILE: {
-    SYNC: `${BASE_URL}/api/profile/sync`,
-    FETCH: `${BASE_URL}/api/profile/fetch`,
-    DELETE: `${BASE_URL}/api/profile`,
+    SYNC: `${API_BASE}/api/profile/sync`,
+    FETCH: `${API_BASE}/api/profile/fetch`,
+    DELETE: `${API_BASE}/api/profile`,
   },
   AI: {
-    CLASSIFY: `${BASE_URL}/api/ai/classify-field`,
+    CLASSIFY: `${API_BASE}/api/ai/classify-field`,
   },
 };

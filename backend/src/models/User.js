@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
@@ -30,6 +31,45 @@ const userSchema = new mongoose.Schema(
     isActive: {
       type: Boolean,
       default: true,
+    },
+    isVerified: {
+      type: Boolean,
+      default: false,
+    },
+    emailVerificationOtpHash: {
+      type: String,
+      select: false,
+    },
+    emailVerificationOtpExpiresAt: {
+      type: Date,
+      select: false,
+    },
+    emailVerificationOtpAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    emailVerificationLastSentAt: {
+      type: Date,
+      select: false,
+    },
+    resetPasswordTokenHash: {
+      type: String,
+      index: true,
+      select: false,
+    },
+    resetPasswordExpiresAt: {
+      type: Date,
+      select: false,
+    },
+    resetPasswordAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    resetPasswordLastSentAt: {
+      type: Date,
+      select: false,
     },
     lastLoginAt: {
       type: Date,
@@ -70,16 +110,20 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
  * @returns {{ accessToken: string, refreshToken: string }}
  */
 userSchema.methods.generateTokens = function () {
-  const payload = { sub: this._id.toString(), email: this.email };
+  const payload = { sub: this._id.toString(), email: this.email, tokenType: 'access' };
 
   const accessToken = jwt.sign(payload, process.env.JWT_SECRET, {
+    algorithm: 'HS256',
     expiresIn: process.env.JWT_EXPIRES_IN || '15m',
   });
 
   const refreshToken = jwt.sign(
-    { sub: this._id.toString() },
+    { sub: this._id.toString(), jti: crypto.randomUUID(), tokenType: 'refresh' },
     process.env.REFRESH_TOKEN_SECRET,
-    { expiresIn: process.env.REFRESH_TOKEN_EXPIRES_IN || '7d' }
+    {
+      algorithm: 'HS256',
+      expiresIn: process.env.REFRESH_TOKEN_EXPIRES_IN || '7d',
+    }
   );
 
   return { accessToken, refreshToken };

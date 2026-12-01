@@ -1,8 +1,7 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "../shared/hooks/useAuth.js";
 import { useProfile } from "../shared/hooks/useProfile.js";
-import { LoginForm } from "../popup/components/LoginForm.jsx";
-import { RegisterForm } from "../popup/components/RegisterForm.jsx";
+import { AuthFlow } from "../popup/components/AuthFlow.jsx";
 import { ProfilePage } from "./pages/ProfilePage.jsx";
 import { OverviewPage } from "./pages/OverviewPage.jsx";
 import { SettingsPage } from "./pages/SettingsPage.jsx";
@@ -13,10 +12,26 @@ const NAV_ITEMS = [
   { id: "settings", label: "Settings" },
 ];
 
-export function Dashboard() {
-  const { user, loading: authLoading, accessToken, sessionPassword, login, register, logout } = useAuth();
-  const { profile, setProfile, completion, syncStatus, lastSyncedAt, unlockProfile, saveProfileData } =
-    useProfile(accessToken);
+function AuthenticatedDashboard({
+  user,
+  accessToken,
+  sessionPassword,
+  cacheSessionSecret,
+  changePassword,
+  logout,
+}) {
+  const {
+    profile,
+    setProfile,
+    completion,
+    syncStatus,
+    lastSyncedAt,
+    unlockProfile,
+    saveProfileData,
+    reencryptProfileWithNewPassword,
+    deleteProfileData,
+    exportEncryptedBackup,
+  } = useProfile(accessToken, user.email);
   const [currentPage, setCurrentPage] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const page = params.get("page");
@@ -24,21 +39,28 @@ export function Dashboard() {
   });
   const [encryptionPassword, setEncryptionPassword] = useState(null);
   const [unlocked, setUnlocked] = useState(false);
-  const [authView, setAuthView] = useState("login");
+  const [unlockNotice, setUnlockNotice] = useState("");
 
-  // Auto-unlock profile for Dashboard management when logged in during this browser session
+  // Auto-unlock profile for Dashboard management when logged in during this browser session.
+  // If an encrypted profile exists and decryption fails (e.g. after a password reset),
+  // stay locked so existing data is never silently overwritten with an empty profile.
   useEffect(() => {
-    if (!user || !sessionPassword || unlocked) return;
+    if (!sessionPassword || unlocked) return;
     let cancelled = false;
     async function autoUnlock() {
       try {
         await unlockProfile(sessionPassword);
-      } catch {
-        // Even if no profile exists yet or decryption fails, allow user to manage/unlock
-      } finally {
         if (!cancelled) {
           setEncryptionPassword(sessionPassword);
           setUnlocked(true);
+          setUnlockNotice("");
+        }
+      } catch {
+        if (!cancelled) {
+          setUnlocked(false);
+          setUnlockNotice(
+            "Could not unlock your existing profile with your current login password (for example, after a password reset). Enter your previous encryption password below to unlock it."
+          );
         }
       }
     }
@@ -46,29 +68,7 @@ export function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, [user, sessionPassword, unlocked, unlockProfile]);
-
-  if (authLoading) {
-    return (
-      <div className="min-h-screen bg-white text-black flex items-center justify-center">
-        <div className="text-sm text-neutral-500">Loading AutFill Dashboard...</div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <div className="min-h-screen bg-neutral-50 text-black flex items-center justify-center p-6">
-        <div className="border border-neutral-200 rounded-md overflow-hidden bg-white shadow-sm">
-          {authView === "login" ? (
-            <LoginForm onLogin={login} onSwitchToRegister={() => setAuthView("register")} />
-          ) : (
-            <RegisterForm onRegister={register} onSwitchToLogin={() => setAuthView("login")} />
-          )}
-        </div>
-      </div>
-    );
-  }
+  }, [sessionPassword, unlocked, unlockProfile]);
 
   return (
     <div className="min-h-screen bg-white text-black flex">
@@ -135,12 +135,100 @@ export function Dashboard() {
             saveProfileData={saveProfileData}
             encryptionPassword={encryptionPassword}
             setEncryptionPassword={setEncryptionPassword}
+            sessionPassword={sessionPassword}
             unlocked={unlocked}
             setUnlocked={setUnlocked}
+            unlockNotice={unlockNotice}
+            onClearNotice={() => setUnlockNotice("")}
+            onSessionUnlock={(pw) => cacheSessionSecret(pw, user.email)}
+            onResetVaultAndStartFresh={async () => {
+              await deleteProfileData();
+              setUnlockNotice("");
+              if (sessionPassword) {
+                setEncryptionPassword(sessionPassword);
+                setUnlocked(true);
+              } else {
+                setUnlocked(false);
+              }
+            }}
           />
         )}
-        {currentPage === "settings" && <SettingsPage user={user} onLogout={logout} />}
+        {currentPage === "settings" && (
+          <SettingsPage
+            user={user}
+            onLogout={logout}
+            onChangePassword={async (currentPw, newPw) => {
+              const authRes = await changePassword(currentPw, newPw);
+              await reencryptProfileWithNewPassword(currentPw, newPw, authRes?.accessToken);
+              setEncryptionPassword(newPw);
+              setUnlockNotice("");
+            }}
+            onExportBackup={exportEncryptedBackup}
+            onDeleteProfile={async () => {
+              await deleteProfileData();
+              setUnlocked(false);
+              setUnlockNotice("");
+            }}
+          />
+        )}
       </main>
     </div>
+  );
+}
+
+export function Dashboard() {
+  const {
+    user,
+    loading: authLoading,
+    accessToken,
+    sessionPassword,
+    cacheSessionSecret,
+    login,
+    register,
+    verifyEmail,
+    resendOtp,
+    forgotPassword,
+    validateResetToken,
+    resetPassword,
+    changePassword,
+    logout,
+  } = useAuth();
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-white text-black flex items-center justify-center">
+        <div className="text-sm text-neutral-500">Loading AutFill Dashboard...</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-neutral-50 text-black flex items-center justify-center p-6">
+        <div className="w-full max-w-[380px] border border-neutral-200 rounded-md overflow-hidden bg-white shadow-sm">
+          <AuthFlow
+            login={login}
+            register={register}
+            verifyEmail={verifyEmail}
+            resendOtp={resendOtp}
+            forgotPassword={forgotPassword}
+            validateResetToken={validateResetToken}
+            resetPassword={resetPassword}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <AuthenticatedDashboard
+      key={user.email}
+      user={user}
+      accessToken={accessToken}
+      sessionPassword={sessionPassword}
+      cacheSessionSecret={cacheSessionSecret}
+      changePassword={changePassword}
+      logout={logout}
+    />
   );
 }

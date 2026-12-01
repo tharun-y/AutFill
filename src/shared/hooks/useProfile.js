@@ -1,17 +1,27 @@
 import { useState, useCallback } from "react";
+import { API_BASE } from "../constants/api.js";
+import { authorizedFetch } from "../utils/authFetch.js";
 import { createEmptyProfile, calculateProfileCompletion } from "../../shared/schemas/profile.schema.js";
 import {
   saveProfile,
   loadProfile,
   getRawEncryptedProfile,
   saveRawEncryptedProfile,
+  saveServerVersion,
   getProfileMeta,
+  clearVault,
 } from "../../core/storage/vault.js";
 import { decryptProfile, hashData } from "../../core/storage/crypto.js";
 
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000";
+function isDecryptionError(err) {
+  return (
+    err?.name === "OperationError" ||
+    err?.name === "InvalidCharacterError" ||
+    /decrypt|atob|malformed|json/i.test(err?.message || "")
+  );
+}
 
-export function useProfile(accessToken) {
+export function useProfile(accessToken, userEmail = null) {
   const [profile, setProfile] = useState(createEmptyProfile());
   const [completion, setCompletion] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -24,30 +34,36 @@ export function useProfile(accessToken) {
   }, []);
 
   const syncFromCloud = useCallback(
-    async (password) => {
+    async (password, { force = false } = {}) => {
       if (!accessToken) return null;
-      const res = await fetch(`${API_BASE}/api/profile/fetch`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
+      const res = await authorizedFetch(`${API_BASE}/api/profile/fetch`, {}, accessToken);
       if (res.status === 404) return null;
       if (!res.ok) throw new Error("Failed to fetch cloud profile.");
       const payload = await res.json();
       const cloud = payload.data;
       if (!cloud?.encryptedData) return null;
 
-      const meta = await getProfileMeta();
-      if (!meta.hasProfile || (cloud.version && cloud.version > (meta.version || 0))) {
+      const meta = await getProfileMeta(userEmail);
+      const knownServerVersion = meta.serverVersion || meta.version || 0;
+      if (force || !meta.hasProfile || (cloud.version && cloud.version > knownServerVersion)) {
         const decrypted = await decryptProfile(cloud.encryptedData, password);
-        await saveRawEncryptedProfile(cloud.encryptedData, cloud.version);
-        setProfile(decrypted);
-        updateCompletion(decrypted);
+        const aligned = { ...decrypted, version: cloud.version || decrypted.version || 1 };
+        await saveRawEncryptedProfile(
+          cloud.encryptedData,
+          aligned.version,
+          userEmail,
+          cloud.version || 1
+        );
+        setProfile(aligned);
+        updateCompletion(aligned);
         setSyncStatus("synced");
+        setError(null);
         setLastSyncedAt(cloud.syncedAt || new Date().toISOString());
-        return decrypted;
+        return aligned;
       }
       return null;
     },
-    [accessToken, updateCompletion]
+    [accessToken, userEmail, updateCompletion]
   );
 
   const unlockProfile = useCallback(
@@ -55,7 +71,14 @@ export function useProfile(accessToken) {
       setLoading(true);
       setError(null);
       try {
-        const loaded = await loadProfile(password);
+        let loaded = null;
+        try {
+          loaded = await loadProfile(password, userEmail);
+        } catch (decryptErr) {
+          setError("Wrong password or corrupt data.");
+          throw decryptErr;
+        }
+
         if (loaded) {
           setProfile(loaded);
           updateCompletion(loaded);
@@ -70,45 +93,93 @@ export function useProfile(accessToken) {
           }
           return loaded;
         }
+
         // No local profile — try fetching from cloud (new device)
         if (accessToken) {
-          const fromCloud = await syncFromCloud(password);
-          if (fromCloud) return fromCloud;
+          try {
+            const fromCloud = await syncFromCloud(password);
+            if (fromCloud) return fromCloud;
+          } catch (cloudErr) {
+            if (isDecryptionError(cloudErr)) {
+              setError("Wrong password or corrupt data.");
+              throw cloudErr;
+            }
+            // Network or server error during cloud check should not be reported as wrong password
+            setSyncStatus("offline");
+            return null;
+          }
         }
         return null;
-      } catch (err) {
-        setError("Wrong password or corrupt data.");
-        throw err;
       } finally {
         setLoading(false);
       }
     },
-    [accessToken, syncFromCloud, updateCompletion]
+    [accessToken, userEmail, syncFromCloud, updateCompletion]
   );
 
   const pushToCloud = useCallback(
-    async (encryptedBlob, version, dataHash, lastModified) => {
+    async (encryptedBlob, version, dataHash, lastModified, baseVersion = undefined) => {
       if (!accessToken) {
         setSyncStatus("offline");
         return false;
       }
       try {
-        const res = await fetch(`${API_BASE}/api/profile/sync`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${accessToken}`,
+        const bodyPayload = {
+          encryptedData: encryptedBlob,
+          version,
+          dataHash,
+          lastModified,
+        };
+        if (typeof baseVersion === "number") {
+          bodyPayload.baseVersion = baseVersion;
+        }
+
+        const res = await authorizedFetch(
+          `${API_BASE}/api/profile/sync`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(bodyPayload),
           },
-          body: JSON.stringify({
-            encryptedData: encryptedBlob,
-            version,
-            dataHash,
-            lastModified,
-          }),
-        });
+          accessToken
+        );
         if (res.status === 409) {
-          setSyncStatus("conflict");
-          setError("Sync conflict: a newer profile exists in the cloud. Unlock/refresh to pull latest.");
+          // Silently resolve version mismatch against server and push latest local save
+          const latestRes = await authorizedFetch(`${API_BASE}/api/profile/fetch`, {}, accessToken);
+          if (latestRes.ok) {
+            const latestPayload = await latestRes.json();
+            const latestServerVersion = latestPayload?.data?.version || 0;
+            const retryRes = await authorizedFetch(
+              `${API_BASE}/api/profile/sync`,
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  encryptedData: encryptedBlob,
+                  version: latestServerVersion + 1,
+                  baseVersion: latestServerVersion,
+                  dataHash,
+                  lastModified,
+                }),
+              },
+              accessToken
+            );
+            if (retryRes.ok) {
+              const retryData = await retryRes.json();
+              if (retryData.data?.version) {
+                await saveServerVersion(retryData.data.version, userEmail);
+              }
+              setSyncStatus("synced");
+              setError(null);
+              setLastSyncedAt(retryData.data?.syncedAt || new Date().toISOString());
+              return true;
+            }
+          }
+          setSyncStatus("pending");
           return false;
         }
         if (!res.ok) {
@@ -117,9 +188,10 @@ export function useProfile(accessToken) {
         }
         const data = await res.json();
         if (data.data?.version) {
-          await saveRawEncryptedProfile(encryptedBlob, data.data.version);
+          await saveServerVersion(data.data.version, userEmail);
         }
         setSyncStatus("synced");
+        setError(null);
         setLastSyncedAt(data.data?.syncedAt || new Date().toISOString());
         return true;
       } catch {
@@ -127,7 +199,7 @@ export function useProfile(accessToken) {
         return false;
       }
     },
-    [accessToken]
+    [accessToken, userEmail]
   );
 
   const saveProfileData = useCallback(
@@ -135,18 +207,28 @@ export function useProfile(accessToken) {
       setLoading(true);
       setError(null);
       try {
+        const meta = await getProfileMeta(userEmail);
+        const baseVersion = meta.serverVersion || 0;
+
         const withMeta = {
           ...updatedProfile,
           version: (updatedProfile.version || 0) + 1,
           lastModified: new Date().toISOString(),
         };
-        await saveProfile(withMeta, password);
+        await saveProfile(withMeta, password, userEmail);
         setProfile(withMeta);
         updateCompletion(withMeta);
 
-        const encrypted = await getRawEncryptedProfile();
+        const encrypted = await getRawEncryptedProfile(userEmail);
         const dataHash = await hashData(withMeta);
-        await pushToCloud(encrypted, withMeta.version, dataHash, withMeta.lastModified);
+        const synced = await pushToCloud(
+          encrypted,
+          withMeta.version,
+          dataHash,
+          withMeta.lastModified,
+          baseVersion
+        );
+        Object.defineProperty(withMeta, "_synced", { value: synced, enumerable: false });
 
         return withMeta;
       } catch (err) {
@@ -156,19 +238,70 @@ export function useProfile(accessToken) {
         setLoading(false);
       }
     },
-    [pushToCloud, updateCompletion]
+    [userEmail, pushToCloud, updateCompletion]
   );
 
+  const pullLatestFromCloud = useCallback(
+    async (password) => {
+      setLoading(true);
+      setError(null);
+      try {
+        return await syncFromCloud(password, { force: true });
+      } catch (err) {
+        setError(err.message || "Failed to pull latest profile from cloud.");
+        throw err;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [syncFromCloud]
+  );
+
+  const forcePushLocalToCloud = useCallback(async () => {
+    if (!accessToken) {
+      setSyncStatus("offline");
+      return false;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const encrypted = await getRawEncryptedProfile(userEmail);
+      if (!encrypted) throw new Error("No local encrypted profile found.");
+
+      const fetchRes = await authorizedFetch(`${API_BASE}/api/profile/fetch`, {}, accessToken);
+      let currentCloudVersion = 0;
+      if (fetchRes.ok) {
+        const payload = await fetchRes.json();
+        currentCloudVersion = payload?.data?.version || 0;
+      }
+      return await pushToCloud(
+        encrypted,
+        currentCloudVersion + 1,
+        null,
+        new Date().toISOString(),
+        currentCloudVersion
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [accessToken, userEmail, pushToCloud]);
+
   const retrySync = useCallback(async () => {
-    const encrypted = await getRawEncryptedProfile();
-    const meta = await getProfileMeta();
+    const encrypted = await getRawEncryptedProfile(userEmail);
+    const meta = await getProfileMeta(userEmail);
     if (!encrypted) return false;
-    return pushToCloud(encrypted, meta.version || 1, null, new Date().toISOString());
-  }, [pushToCloud]);
+    return pushToCloud(
+      encrypted,
+      meta.version || 1,
+      null,
+      new Date().toISOString(),
+      meta.serverVersion || 0
+    );
+  }, [userEmail, pushToCloud]);
 
   const exportEncryptedBackup = useCallback(async () => {
-    const encrypted = await getRawEncryptedProfile();
-    const meta = await getProfileMeta();
+    const encrypted = await getRawEncryptedProfile(userEmail);
+    const meta = await getProfileMeta(userEmail);
     if (!encrypted) throw new Error("No saved profile to export.");
     return JSON.stringify(
       {
@@ -181,19 +314,126 @@ export function useProfile(accessToken) {
       null,
       2
     );
-  }, []);
+  }, [userEmail]);
 
   const importEncryptedBackup = useCallback(
     async (jsonString, password) => {
       const parsed = JSON.parse(jsonString);
       if (!parsed?.encryptedData) throw new Error("Invalid AutFill backup file.");
       const decrypted = await decryptProfile(parsed.encryptedData, password);
-      await saveProfile(decrypted, password);
+      await saveProfile(decrypted, password, userEmail);
       setProfile(decrypted);
       updateCompletion(decrypted);
       return decrypted;
     },
-    [updateCompletion]
+    [userEmail, updateCompletion]
+  );
+
+  const deleteProfileData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      if (accessToken) {
+        const res = await authorizedFetch(
+          `${API_BASE}/api/profile`,
+          { method: "DELETE" },
+          accessToken
+        );
+        if (!res.ok && res.status !== 404) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data?.message || "Failed to delete cloud profile.");
+        }
+      }
+      await clearVault(userEmail);
+      const empty = createEmptyProfile();
+      setProfile(empty);
+      setCompletion(0);
+      setSyncStatus("idle");
+      setLastSyncedAt(null);
+      return true;
+    } catch (err) {
+      setError(err.message || "Failed to delete profile.");
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  }, [accessToken, userEmail]);
+
+  const reencryptProfileWithNewPassword = useCallback(
+    async (oldPassword, newPassword, tokenOverride = null) => {
+      const effectiveToken = tokenOverride || accessToken;
+      let loaded = null;
+      try {
+        loaded = await loadProfile(oldPassword, userEmail);
+      } catch {
+        loaded = null;
+      }
+
+      if (!loaded && effectiveToken) {
+        try {
+          const fetchRes = await authorizedFetch(`${API_BASE}/api/profile/fetch`, {}, effectiveToken);
+          if (fetchRes.ok) {
+            const payload = await fetchRes.json();
+            if (payload?.data?.encryptedData) {
+              loaded = await decryptProfile(payload.data.encryptedData, oldPassword);
+            }
+          }
+        } catch {
+          // Ignore if no cloud profile exists or cannot fetch
+        }
+      }
+
+      const targetProfile = loaded || profile;
+      const meta = await getProfileMeta(userEmail);
+      if (!loaded && !meta.hasProfile && calculateProfileCompletion(targetProfile) === 0) {
+        return null;
+      }
+
+      const withMeta = {
+        ...targetProfile,
+        version: (targetProfile.version || 0) + 1,
+        lastModified: new Date().toISOString(),
+      };
+      await saveProfile(withMeta, newPassword, userEmail);
+      setProfile(withMeta);
+      updateCompletion(withMeta);
+
+      if (effectiveToken) {
+        const encrypted = await getRawEncryptedProfile(userEmail);
+        const dataHash = await hashData(withMeta);
+        const baseVersion = meta.serverVersion || 0;
+        try {
+          const syncRes = await authorizedFetch(
+            `${API_BASE}/api/profile/sync`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                encryptedData: encrypted,
+                version: withMeta.version,
+                baseVersion,
+                dataHash,
+                lastModified: withMeta.lastModified,
+              }),
+            },
+            effectiveToken
+          );
+          if (syncRes.ok) {
+            const syncData = await syncRes.json();
+            if (syncData?.data?.version) {
+              await saveServerVersion(syncData.data.version, userEmail);
+            }
+          }
+        } catch {
+          // Non-fatal: local vault is already re-encrypted
+        }
+      }
+
+      return withMeta;
+    },
+    [accessToken, profile, userEmail, updateCompletion]
   );
 
   return {
@@ -206,7 +446,11 @@ export function useProfile(accessToken) {
     lastSyncedAt,
     unlockProfile,
     saveProfileData,
+    deleteProfileData,
+    reencryptProfileWithNewPassword,
     syncFromCloud,
+    pullLatestFromCloud,
+    forcePushLocalToCloud,
     retrySync,
     exportEncryptedBackup,
     importEncryptedBackup,

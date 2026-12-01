@@ -50,12 +50,15 @@ describe("Field Matching Engine", () => {
     assert.notEqual(result.profileKey, "primaryPhone");
   });
 
-  it("skips password, OTP, CAPTCHA, and CVV fields", () => {
+  it("skips password, OTP, CAPTCHA, CVV, file, and sensitive autocomplete fields", () => {
     const sensitiveFields = [
       { label: "Password", type: "password", name: "password", id: "pw", placeholder: "" },
       { label: "Enter OTP", type: "text", name: "otp", id: "otp", placeholder: "6-digit OTP" },
+      { label: "Verification Code", type: "text", name: "code", id: "code", placeholder: "", autocomplete: "one-time-code" },
       { label: "CAPTCHA", type: "text", name: "captcha", id: "captcha", placeholder: "Verify" },
       { label: "CVV", type: "text", name: "cvv", id: "cvv", placeholder: "123" },
+      { label: "Security Code", type: "text", name: "sec", id: "sec", placeholder: "", autocomplete: "cc-csc" },
+      { label: "Resume", type: "file", name: "resume", id: "resume", placeholder: "" },
     ];
     for (const f of sensitiveFields) {
       const res = matchSingleField(f);

@@ -1,12 +1,17 @@
 import { useState, useEffect } from "react";
 import { matchFields } from "../../core/matcher/engine.js";
-import { getProfileMeta } from "../../core/storage/vault.js";
+import {
+  getProfileMeta,
+  loadSessionVaultSecret,
+  saveSessionVaultSecret,
+} from "../../core/storage/vault.js";
 import { useProfile } from "../../shared/hooks/useProfile.js";
 import { PasswordInput } from "../../shared/components/PasswordInput.jsx";
 import { AutofillReviewPage } from "../pages/AutofillReviewPage.jsx";
 
 export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
-  const { profile, completion, unlockProfile } = useProfile(accessToken);
+  const userEmail = user?.email || null;
+  const { profile, completion, unlockProfile } = useProfile(accessToken, userEmail);
   const [loading, setLoading] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
   const [result, setResult] = useState(null);
@@ -21,10 +26,31 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
   const [removedIndices, setRemovedIndices] = useState({});
 
   useEffect(() => {
-    getProfileMeta()
-      .then((meta) => setHasVault(!!meta.hasProfile))
-      .catch(() => setHasVault(false))
-      .finally(() => setCheckingVault(false));
+    async function initVault() {
+      try {
+        const meta = await getProfileMeta(userEmail);
+        setHasVault(!!meta.hasProfile);
+
+        // Once unlocked for autofill during this browser session, keep it unlocked across tabs
+        if (meta.hasProfile && typeof chrome !== "undefined" && chrome.storage?.session) {
+          const session = await chrome.storage.session.get(["autofillUnlocked"]);
+          if (session.autofillUnlocked) {
+            const secret = await loadSessionVaultSecret(userEmail);
+            if (secret) {
+              const loaded = await unlockProfile(secret);
+              if (loaded) {
+                setUnlocked(true);
+              }
+            }
+          }
+        }
+      } catch {
+        setHasVault(false);
+      } finally {
+        setCheckingVault(false);
+      }
+    }
+    initVault();
 
     if (typeof chrome !== "undefined" && chrome.tabs) {
       chrome.tabs
@@ -40,7 +66,7 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
         })
         .catch(() => {});
     }
-  }, []);
+  }, [userEmail, unlockProfile]);
 
   async function handleUnlockVault(e) {
     e.preventDefault();
@@ -52,13 +78,34 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
         setUnlockError("No saved profile found. Open Dashboard to add your details first.");
         return;
       }
+      if (typeof chrome !== "undefined" && chrome.storage?.session) {
+        try {
+          await saveSessionVaultSecret(vaultPassword, userEmail);
+          await chrome.storage.session.set({ autofillUnlocked: true });
+        } catch {
+          // Non-fatal
+        }
+      }
       setUnlocked(true);
       setHasVault(true);
       setVaultPassword("");
-    } catch {
-      setUnlockError("Wrong encryption password.");
+    } catch (err) {
+      setUnlockError(
+        err?.message && !/OperationError/i.test(err.message)
+          ? err.message
+          : "Wrong encryption password."
+      );
     } finally {
       setUnlocking(false);
+    }
+  }
+
+  async function handleLockAutofill() {
+    setUnlocked(false);
+    setResult(null);
+    setReviewing(false);
+    if (typeof chrome !== "undefined" && chrome.storage?.session) {
+      await chrome.storage.session.remove(["autofillUnlocked"]).catch(() => {});
     }
   }
 
@@ -137,6 +184,15 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
           <span className="font-semibold text-black text-sm tracking-tight">AutFill</span>
         </div>
         <div className="flex items-center gap-1.5">
+          {unlocked && (
+            <button
+              type="button"
+              onClick={handleLockAutofill}
+              className="text-xs text-neutral-600 hover:text-black px-2 py-1 rounded-md hover:bg-neutral-100 transition-colors cursor-pointer"
+            >
+              Lock
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpenDashboard()}

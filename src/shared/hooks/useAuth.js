@@ -1,6 +1,11 @@
 import { useState, useEffect, useCallback } from "react";
-
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000";
+import { API_BASE } from "../constants/api.js";
+import { authorizedFetch, refreshAccessTokenSingleFlight } from "../utils/authFetch.js";
+import {
+  saveSessionVaultSecret,
+  loadSessionVaultSecret,
+  clearSessionVaultSecret,
+} from "../../core/storage/vault.js";
 
 function extractErrorMessage(data, fallback) {
   if (Array.isArray(data?.errors) && data.errors.length > 0) {
@@ -9,61 +14,94 @@ function extractErrorMessage(data, fallback) {
   return data?.message || fallback;
 }
 
+async function postJson(url, body, fallbackError) {
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Unable to reach the AutFill server. Please ensure the backend is running.");
+  }
+
+  const data = await res.json().catch(() => ({}));
+  return { res, data, errorMessage: extractErrorMessage(data, fallbackError) };
+}
+
 export function useAuth() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [accessToken, setAccessToken] = useState(null);
   const [sessionPassword, setSessionPassword] = useState(null);
 
+  const persistAuthSession = useCallback(async (authData, password = null) => {
+    setAccessToken(authData.accessToken);
+    setUser(authData.user);
+    if (password) {
+      setSessionPassword(password);
+      try {
+        await saveSessionVaultSecret(password, authData.user?.email);
+      } catch {
+        // Non-fatal: in-memory sessionPassword still works for this view
+      }
+    }
+    if (typeof chrome !== "undefined" && chrome.storage) {
+      await chrome.storage.session.set({ accessToken: authData.accessToken });
+      await chrome.storage.local.set({ refreshToken: authData.refreshToken });
+    }
+  }, []);
+
+  const cacheSessionSecret = useCallback(
+    async (password, ownerEmail = null) => {
+      if (!password) return;
+      setSessionPassword(password);
+      try {
+        await saveSessionVaultSecret(password, ownerEmail || user?.email);
+      } catch {
+        // Non-fatal
+      }
+    },
+    [user]
+  );
+
   const fetchMe = useCallback(async (token) => {
     const res = await fetch(`${API_BASE}/api/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (!res.ok) return false;
+    if (!res.ok) return null;
     const data = await res.json();
     setUser(data.data);
-    return true;
+    return data.data;
   }, []);
 
-  const refreshTokens = useCallback(
-    async (refreshToken) => {
-      const res = await fetch(`${API_BASE}/api/auth/refresh`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken }),
-      });
-      if (!res.ok) return false;
-      const data = await res.json();
-      const newAccessToken = data.data.accessToken;
-      setAccessToken(newAccessToken);
-      if (typeof chrome !== "undefined" && chrome.storage) {
-        await chrome.storage.session.set({ accessToken: newAccessToken });
-        if (data.data.refreshToken) {
-          await chrome.storage.local.set({ refreshToken: data.data.refreshToken });
-        }
-      }
-      return fetchMe(newAccessToken);
-    },
-    [fetchMe]
-  );
+  const refreshTokens = useCallback(async () => {
+    const newAccessToken = await refreshAccessTokenSingleFlight();
+    if (!newAccessToken) return null;
+    setAccessToken(newAccessToken);
+    return fetchMe(newAccessToken);
+  }, [fetchMe]);
 
   useEffect(() => {
     async function loadSession() {
       try {
         if (typeof chrome !== "undefined" && chrome.storage) {
-          const session = await chrome.storage.session.get(["accessToken", "vaultPassword"]);
+          const session = await chrome.storage.session.get(["accessToken"]);
           const local = await chrome.storage.local.get(["refreshToken"]);
-          if (session.vaultPassword) {
-            setSessionPassword(session.vaultPassword);
-          }
+          let loadedUser = null;
           if (session.accessToken) {
             setAccessToken(session.accessToken);
-            const ok = await fetchMe(session.accessToken);
-            if (!ok && local.refreshToken) {
-              await refreshTokens(local.refreshToken);
+            loadedUser = await fetchMe(session.accessToken);
+            if (!loadedUser && local.refreshToken) {
+              loadedUser = await refreshTokens();
             }
           } else if (local.refreshToken) {
-            await refreshTokens(local.refreshToken);
+            loadedUser = await refreshTokens();
+          }
+          const secret = await loadSessionVaultSecret(loadedUser?.email);
+          if (secret) {
+            setSessionPassword(secret);
           }
         }
       } catch {
@@ -75,65 +113,178 @@ export function useAuth() {
     loadSession();
   }, [fetchMe, refreshTokens]);
 
-  const login = useCallback(async (email, password) => {
-    let res;
-    try {
-      res = await fetch(`${API_BASE}/api/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), password }),
-      });
-    } catch {
-      throw new Error("Unable to reach the AutFill server. Please ensure the backend is running.");
-    }
-
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(extractErrorMessage(data, "Sign in failed. Please check your credentials."));
-    }
-
-    setAccessToken(data.data.accessToken);
-    setUser(data.data.user);
-    setSessionPassword(password);
-    if (typeof chrome !== "undefined" && chrome.storage) {
-      await chrome.storage.session.set({
-        accessToken: data.data.accessToken,
-        vaultPassword: password,
-      });
-      await chrome.storage.local.set({ refreshToken: data.data.refreshToken });
-    }
-    return data.data;
+  useEffect(() => {
+    if (typeof chrome === "undefined" || !chrome.storage?.onChanged) return undefined;
+    const handleStorageChange = (changes, area) => {
+      if (area === "session" && changes.accessToken) {
+        setAccessToken(changes.accessToken.newValue || null);
+      }
+    };
+    chrome.storage.onChanged.addListener(handleStorageChange);
+    return () => chrome.storage.onChanged.removeListener(handleStorageChange);
   }, []);
+
+  const login = useCallback(
+    async (email, password) => {
+      const trimmedEmail = email.trim();
+      const { res, data, errorMessage } = await postJson(
+        `${API_BASE}/api/auth/login`,
+        { email: trimmedEmail, password },
+        "Sign in failed. Please check your credentials."
+      );
+
+      if (!res.ok) {
+        const needsVerification =
+          res.status === 403 &&
+          Array.isArray(data?.errors) &&
+          data.errors.some((e) => e.code === "EMAIL_NOT_VERIFIED");
+        const err = new Error(data?.message || errorMessage);
+        if (needsVerification) {
+          err.requiresVerification = true;
+          err.email = trimmedEmail;
+        }
+        throw err;
+      }
+
+      await persistAuthSession(data.data, password);
+      return data.data;
+    },
+    [persistAuthSession]
+  );
 
   const register = useCallback(async (email, password) => {
+    const trimmedEmail = email.trim();
+    const { res, data, errorMessage } = await postJson(
+      `${API_BASE}/api/auth/register`,
+      { email: trimmedEmail, password },
+      "Registration failed. Please check your details."
+    );
+
+    if (!res.ok) {
+      const needsVerification =
+        res.status === 409 &&
+        Array.isArray(data?.errors) &&
+        data.errors.some((e) => e.code === "VERIFICATION_REQUIRED");
+      const err = new Error(data?.message || errorMessage);
+      if (needsVerification) {
+        err.requiresVerification = true;
+        err.email = trimmedEmail;
+      }
+      throw err;
+    }
+
+    return data.data;
+  }, []);
+
+  const verifyEmail = useCallback(
+    async (email, otp, password = null) => {
+      const { res, data, errorMessage } = await postJson(
+        `${API_BASE}/api/auth/verify-email`,
+        { email: email.trim(), otp: String(otp || "").trim() },
+        "Verification failed. Please check the code and try again."
+      );
+
+      if (!res.ok) {
+        throw new Error(data?.message || errorMessage);
+      }
+
+      await persistAuthSession(data.data, password);
+      return data.data;
+    },
+    [persistAuthSession]
+  );
+
+  const resendOtp = useCallback(async (email) => {
+    const { res, data, errorMessage } = await postJson(
+      `${API_BASE}/api/auth/resend-otp`,
+      { email: email.trim() },
+      "Could not resend verification code."
+    );
+
+    if (!res.ok) {
+      throw new Error(data?.message || errorMessage);
+    }
+
+    return data;
+  }, []);
+
+  const forgotPassword = useCallback(async (email) => {
+    const { res, data, errorMessage } = await postJson(
+      `${API_BASE}/api/auth/forgot-password`,
+      { email: email.trim() },
+      "Could not process password reset request."
+    );
+
+    if (!res.ok) {
+      throw new Error(data?.message || errorMessage);
+    }
+
+    return data;
+  }, []);
+
+  const validateResetToken = useCallback(async (token) => {
     let res;
     try {
-      res = await fetch(`${API_BASE}/api/auth/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), password }),
-      });
+      res = await fetch(
+        `${API_BASE}/api/auth/reset-password/validate?token=${encodeURIComponent(String(token || "").trim())}`
+      );
     } catch {
       throw new Error("Unable to reach the AutFill server. Please ensure the backend is running.");
     }
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(extractErrorMessage(data, "Registration failed. Please check your details."));
-    }
-
-    setAccessToken(data.data.accessToken);
-    setUser(data.data.user);
-    setSessionPassword(password);
-    if (typeof chrome !== "undefined" && chrome.storage) {
-      await chrome.storage.session.set({
-        accessToken: data.data.accessToken,
-        vaultPassword: password,
-      });
-      await chrome.storage.local.set({ refreshToken: data.data.refreshToken });
+      throw new Error(extractErrorMessage(data, "Invalid or expired reset token."));
     }
     return data.data;
   }, []);
+
+  const resetPassword = useCallback(async (token, password) => {
+    const { res, data, errorMessage } = await postJson(
+      `${API_BASE}/api/auth/reset-password`,
+      { token: String(token || "").trim(), password },
+      "Could not reset password."
+    );
+
+    if (!res.ok) {
+      throw new Error(data?.message || errorMessage);
+    }
+
+    return data;
+  }, []);
+
+  const changePassword = useCallback(
+    async (currentPassword, newPassword) => {
+      if (!accessToken) {
+        throw new Error("Please sign in again before changing your password.");
+      }
+      let res;
+      try {
+        res = await authorizedFetch(
+          `${API_BASE}/api/auth/change-password`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ currentPassword, newPassword }),
+          },
+          accessToken
+        );
+      } catch {
+        throw new Error("Unable to reach the AutFill server. Please try again.");
+      }
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(extractErrorMessage(data, "Could not update password."));
+      }
+
+      await persistAuthSession(data.data, newPassword);
+      return data.data;
+    },
+    [accessToken, persistAuthSession]
+  );
 
   const logout = useCallback(async () => {
     if (accessToken) {
@@ -154,14 +305,31 @@ export function useAuth() {
         /* ignore */
       }
     }
+    const currentEmail = user?.email;
     setUser(null);
     setAccessToken(null);
     setSessionPassword(null);
+    await clearSessionVaultSecret(currentEmail);
     if (typeof chrome !== "undefined" && chrome.storage) {
-      await chrome.storage.session.remove(["accessToken", "vaultPassword"]);
+      await chrome.storage.session.remove(["accessToken"]);
       await chrome.storage.local.remove(["refreshToken"]);
     }
-  }, [accessToken]);
+  }, [accessToken, user]);
 
-  return { user, loading, accessToken, sessionPassword, login, register, logout };
+  return {
+    user,
+    loading,
+    accessToken,
+    sessionPassword,
+    cacheSessionSecret,
+    login,
+    register,
+    verifyEmail,
+    resendOtp,
+    forgotPassword,
+    validateResetToken,
+    resetPassword,
+    changePassword,
+    logout,
+  };
 }

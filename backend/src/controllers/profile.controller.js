@@ -13,11 +13,66 @@ const { success, error } = require('../utils/response');
 async function sync(req, res) {
   try {
     const userId = req.user.id;
-    const { encryptedData, version, dataHash, lastModified, deviceId } = req.body;
+    const { encryptedData, version, baseVersion, dataHash, lastModified, deviceId } = req.body;
+    const hasBaseVersion = typeof baseVersion === 'number' && !Number.isNaN(baseVersion);
 
-    // Optimistic concurrency check
     const existing = await Profile.findOne({ userId });
-    if (existing && version < existing.version) {
+
+    if (!existing) {
+      if (hasBaseVersion && baseVersion > 0) {
+        return error(
+          res,
+          'Conflict: cloud profile version mismatch. Refresh your profile before syncing.',
+          409,
+          { serverVersion: 0, clientBaseVersion: baseVersion }
+        );
+      }
+
+      try {
+        const created = await Profile.findOneAndUpdate(
+          { userId },
+          {
+            userId,
+            encryptedData,
+            dataHash: dataHash || undefined,
+            version: 1,
+            lastModified: lastModified || new Date(),
+            syncedAt: new Date(),
+            deviceId: deviceId || undefined,
+          },
+          { upsert: true, new: true, runValidators: true }
+        );
+
+        return success(
+          res,
+          { version: created.version, syncedAt: created.syncedAt },
+          'Profile synced successfully'
+        );
+      } catch (createErr) {
+        if (createErr.code === 11000) {
+          const latest = await Profile.findOne({ userId });
+          return error(
+            res,
+            'Conflict: a newer profile was already created on another device.',
+            409,
+            { serverVersion: latest?.version || 1, clientBaseVersion: hasBaseVersion ? baseVersion : 0 }
+          );
+        }
+        throw createErr;
+      }
+    }
+
+    // Optimistic concurrency conflict check
+    if (hasBaseVersion) {
+      if (baseVersion !== existing.version) {
+        return error(
+          res,
+          'Conflict: a newer version exists on the server. Fetch the latest profile first.',
+          409,
+          { serverVersion: existing.version, clientBaseVersion: baseVersion }
+        );
+      }
+    } else if (version < existing.version) {
       return error(
         res,
         'Conflict: a newer version exists on the server. Fetch the latest profile first.',
@@ -26,10 +81,11 @@ async function sync(req, res) {
       );
     }
 
-    const nextVersion = existing ? existing.version + 1 : 1;
+    const nextVersion = existing.version + 1;
 
+    // Atomic conditional update matching the exact version we verified above
     const profile = await Profile.findOneAndUpdate(
-      { userId },
+      { userId, version: existing.version },
       {
         userId,
         encryptedData,
@@ -39,8 +95,18 @@ async function sync(req, res) {
         syncedAt: new Date(),
         deviceId: deviceId || undefined,
       },
-      { upsert: true, new: true, runValidators: true }
+      { new: true, runValidators: true }
     );
+
+    if (!profile) {
+      const latest = await Profile.findOne({ userId });
+      return error(
+        res,
+        'Conflict: a concurrent update modified your profile on another device.',
+        409,
+        { serverVersion: latest?.version || nextVersion, clientBaseVersion: hasBaseVersion ? baseVersion : version }
+      );
+    }
 
     return success(
       res,

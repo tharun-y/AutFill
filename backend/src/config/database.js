@@ -2,6 +2,8 @@
 
 const mongoose = require('mongoose');
 
+mongoose.set('sanitizeFilter', true);
+
 const MAX_RETRIES = 5;
 const RETRY_DELAY_MS = 5000;
 

@@ -154,14 +154,21 @@ export function ProfilePage({
   saveProfileData,
   encryptionPassword,
   setEncryptionPassword,
+  sessionPassword = null,
   unlocked,
   setUnlocked,
+  unlockNotice = "",
+  onClearNotice,
+  onSessionUnlock,
+  onResetVaultAndStartFresh,
 }) {
   const [activeSection, setActiveSection] = useState("basic");
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
   const [pwError, setPwError] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
 
   function updateField(section, field, value) {
     setProfile((prev) => {
@@ -249,17 +256,46 @@ export function ProfilePage({
       return;
     }
     try {
-      if (unlockProfile) {
-        await unlockProfile(passwordInput);
+      const loaded = unlockProfile ? await unlockProfile(passwordInput) : null;
+      let activePassword = passwordInput;
+
+      // If user unlocked an older vault with a previous password while logged in with a new password,
+      // re-encrypt it with their current login password so future logins auto-unlock seamlessly.
+      if (loaded && sessionPassword && passwordInput !== sessionPassword && saveProfileData) {
+        try {
+          await saveProfileData(loaded, sessionPassword);
+          activePassword = sessionPassword;
+          setSaveMsg("Profile re-encrypted with your current login password.");
+          setTimeout(() => setSaveMsg(""), 4000);
+        } catch {
+          // Keep unlocked with previous password if re-encryption fails
+        }
       }
-      if (typeof chrome !== "undefined" && chrome.storage?.session) {
-        await chrome.storage.session.set({ vaultPassword: passwordInput });
+
+      if (onSessionUnlock) {
+        await onSessionUnlock(activePassword);
       }
-      setEncryptionPassword(passwordInput);
+      onClearNotice?.();
+      setEncryptionPassword(activePassword);
       setUnlocked(true);
       setPasswordInput("");
     } catch {
       setPwError("Wrong password or corrupt data.");
+    }
+  }
+
+  async function handleResetVault() {
+    if (!onResetVaultAndStartFresh) return;
+    setResetting(true);
+    setPwError("");
+    try {
+      await onResetVaultAndStartFresh();
+      setConfirmReset(false);
+      setPasswordInput("");
+    } catch (err) {
+      setPwError(err.message || "Unable to reset vault.");
+    } finally {
+      setResetting(false);
     }
   }
 
@@ -271,8 +307,12 @@ export function ProfilePage({
     setSaving(true);
     setSaveMsg("");
     try {
-      await saveProfileData(profile, encryptionPassword);
-      setSaveMsg("Profile saved.");
+      const saved = await saveProfileData(profile, encryptionPassword);
+      setSaveMsg(
+        saved?._synced === false
+          ? "Saved locally (cloud sync pending)."
+          : "Profile saved and synced."
+      );
     } catch {
       setSaveMsg("Failed to save profile.");
     } finally {
@@ -288,6 +328,11 @@ export function ProfilePage({
         <p className="text-neutral-600 mb-6 text-sm">
           Your profile is encrypted locally with AES-256-GCM. Enter your encryption password to unlock or create your profile.
         </p>
+        {unlockNotice && (
+          <div className="mb-4 text-xs text-black bg-neutral-50 border border-neutral-300 px-3 py-2.5 rounded-md">
+            {unlockNotice}
+          </div>
+        )}
         <form onSubmit={handleUnlock} className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-neutral-700 mb-1.5">
@@ -305,13 +350,50 @@ export function ProfilePage({
               {pwError}
             </div>
           )}
-          <button
-            type="submit"
-            className="bg-black text-white text-sm font-medium px-6 py-2.5 rounded-md hover:bg-neutral-800 transition-colors cursor-pointer"
-          >
-            Unlock Profile
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              className="bg-black text-white text-sm font-medium px-6 py-2.5 rounded-md hover:bg-neutral-800 transition-colors cursor-pointer"
+            >
+              Unlock Profile
+            </button>
+            {(unlockNotice || pwError) && onResetVaultAndStartFresh && !confirmReset && (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="border border-black bg-white text-black text-sm font-medium px-4 py-2.5 rounded-md hover:bg-neutral-100 transition-colors cursor-pointer"
+              >
+                Create Fresh Profile
+              </button>
+            )}
+          </div>
         </form>
+
+        {confirmReset && onResetVaultAndStartFresh && (
+          <div className="mt-5 p-4 border border-black bg-neutral-50 rounded-md space-y-2.5">
+            <p className="text-xs text-black font-medium">
+              Start a new profile protected with your current password? Your unreadable previous profile will be replaced.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={handleResetVault}
+                className="bg-black text-white text-xs font-medium px-3 py-1.5 rounded-md hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
+              >
+                {resetting ? "Resetting..." : "Confirm & Continue"}
+              </button>
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={() => setConfirmReset(false)}
+                className="border border-neutral-300 bg-white text-black text-xs font-medium px-3 py-1.5 rounded-md hover:bg-neutral-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

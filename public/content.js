@@ -71,24 +71,43 @@
   ]);
 
   /**
-   * Patterns in label/name that indicate we should skip the field.
+   * Patterns in label/name/autocomplete that indicate we should never inspect or fill the field.
    */
   const SKIP_PATTERNS = [
-    "password", "captcha", "otp", "one time", "cvv", "cvc",
-    "card number", "credit card", "token", "csrf",
+    "password", "passcode", "captcha", "recaptcha", "hcaptcha", "turnstile",
+    "otp", "one time", "one-time", "verification code", "security code",
+    "cvv", "cvc", "card number", "credit card", "debit card", "card expiry",
+    "auth token", "access token", "refresh token", "bearer", "csrf",
   ];
 
+  const SKIP_AUTOCOMPLETE = new Set([
+    "current-password",
+    "new-password",
+    "one-time-code",
+    "cc-number",
+    "cc-exp",
+    "cc-exp-month",
+    "cc-exp-year",
+    "cc-csc",
+  ]);
+
   function shouldSkipField(element) {
+    const autocomplete = (element.getAttribute("autocomplete") || "").trim().toLowerCase();
+    if (SKIP_AUTOCOMPLETE.has(autocomplete)) {
+      return true;
+    }
+
     const combined = [
       element.getAttribute("name") || "",
       element.getAttribute("id") || "",
       element.getAttribute("placeholder") || "",
       element.getAttribute("aria-label") || "",
+      getFieldLabel(element),
     ]
       .join(" ")
       .toLowerCase();
 
-    return SKIP_PATTERNS.some((p) => combined.includes(p));
+    return SKIP_PATTERNS.some((p) => combined.includes(p)) || /\btoken\b/.test(combined);
   }
 
   /**
@@ -107,6 +126,25 @@
         isVisible(element)
       );
     });
+  }
+
+  function hasUserEnteredValue(element) {
+    if (!element) return false;
+    const type = (element.type || "").toLowerCase();
+    if (type === "checkbox") {
+      return Boolean(element.checked);
+    }
+    if (type === "radio") {
+      const name = element.name;
+      if (name) {
+        const radios = document.querySelectorAll(`input[type="radio"][name="${CSS.escape(name)}"]`);
+        if (radios && radios.length > 0) {
+          return Array.from(radios).some((r) => Boolean(r.checked));
+        }
+      }
+      return Boolean(element.checked);
+    }
+    return Boolean(element.value && element.value.trim());
   }
 
   /**
@@ -138,7 +176,7 @@
                 disabled: option.disabled,
               }))
             : [],
-        hasValue: !!(element.value && element.value.trim()),
+        hasValue: hasUserEnteredValue(element),
       };
     });
 
@@ -229,9 +267,10 @@
       if (type === "radio") {
         const normalizedValue = value.toString().trim().toLowerCase();
         const name = element.name;
-        const radios = name
+        const foundRadios = name
           ? document.querySelectorAll(`input[type="radio"][name="${CSS.escape(name)}"]`)
-          : [element];
+          : [];
+        const radios = foundRadios && foundRadios.length > 0 ? foundRadios : [element];
 
         for (const radio of radios) {
           const labelText = radio.labels
@@ -288,7 +327,7 @@
       }
 
       // Skip if field already has user-entered content and overwrite is not approved
-      if (element.value && element.value.trim() && !mapping.overwrite) {
+      if (hasUserEnteredValue(element) && !mapping.overwrite) {
         results.push({ index: mapping.index, success: false, reason: "Field already has value" });
         continue;
       }
@@ -298,27 +337,6 @@
     }
 
     return results;
-  }
-
-  /**
-   * MutationObserver to detect dynamically added forms.
-   */
-  let mutationTimer = null;
-  const observer = new MutationObserver(() => {
-    clearTimeout(mutationTimer);
-    mutationTimer = setTimeout(() => {
-      chrome.runtime.sendMessage({
-        type: "AUTFILL_DYNAMIC_FORM_DETECTED",
-        data: { url: window.location.href },
-      }).catch(() => {}); // ignore if no listener
-    }, 500);
-  });
-
-  if (document.body) {
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-    });
   }
 
   /**

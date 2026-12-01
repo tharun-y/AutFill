@@ -42,6 +42,15 @@ describe("AES-256-GCM Encryption & Integrity", () => {
     assert.equal(h1, h2);
     assert.equal(h1.length, 64);
   });
+
+  it("encrypts and decrypts large profiles (>100KB) without stack overflow", async () => {
+    const profile = createEmptyProfile();
+    profile.professional.skills = Array.from({ length: 4000 }, (_, i) => `SkillItemNumber${i}`);
+    const encrypted = await encryptProfile(profile, "LargeProfilePass1!");
+    const decrypted = await decryptProfile(encrypted, "LargeProfilePass1!");
+    assert.equal(decrypted.professional.skills.length, 4000);
+    assert.equal(decrypted.professional.skills[3999], "SkillItemNumber3999");
+  });
 });
 
 describe("Profile Validation", () => {

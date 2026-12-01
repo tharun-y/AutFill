@@ -5,9 +5,9 @@ const router = express.Router();
 
 const { classifyField } = require('../controllers/ai.controller');
 const { verifyToken } = require('../middleware/auth');
-const { authLimiter } = require('../middleware/rateLimiter');
+const { aiLimiter } = require('../middleware/rateLimiter');
 
-// POST /api/ai/classify-field (protected + rate limited)
-router.post('/classify-field', verifyToken, authLimiter, classifyField);
+// POST /api/ai/classify-field (protected + dedicated AI rate limiter)
+router.post('/classify-field', verifyToken, aiLimiter, classifyField);
 
 module.exports = router;

@@ -11,8 +11,13 @@ process.env.MONGODB_URI = process.env.MONGODB_URI || "mongodb://localhost:27017/
 
 const { verifyToken } = require("../../backend/src/middleware/auth.js");
 const { validate } = require("../../backend/src/middleware/validate.js");
+const { validateEnv } = require("../../backend/src/config/env.js");
 const { loginValidator, registerValidator } = require("../../backend/src/validators/auth.validators.js");
-const { hashRefreshToken, verifyRefreshToken } = require("../../backend/src/services/auth.service.js");
+const {
+  hashRefreshToken,
+  verifyRefreshToken,
+  decodeRefreshToken,
+} = require("../../backend/src/services/auth.service.js");
 const { classifyField } = require("../../backend/src/controllers/ai.controller.js");
 const jwt = require("../../backend/node_modules/jsonwebtoken");
 
@@ -121,5 +126,48 @@ describe("Backend Security & AI Fallback", () => {
     });
     assert.equal(nextCalled, true);
     assert.equal(req.body.email, "john.doe@gmail.com");
+  });
+
+  it("rejects refresh tokens on verifyToken and access tokens on decodeRefreshToken", () => {
+    const refreshAsAccess = jwt.sign(
+      { sub: "user123", tokenType: "refresh" },
+      process.env.JWT_SECRET,
+      { algorithm: "HS256", expiresIn: "15m" }
+    );
+    const req = { headers: { authorization: `Bearer ${refreshAsAccess}` } };
+    const res = mockRes();
+    let nextCalled = false;
+    verifyToken(req, res, () => {
+      nextCalled = true;
+    });
+    assert.equal(nextCalled, false);
+    assert.equal(res.statusCode, 401);
+
+    const accessAsRefresh = jwt.sign(
+      { sub: "user123", tokenType: "access" },
+      process.env.REFRESH_TOKEN_SECRET,
+      { algorithm: "HS256", expiresIn: "15m" }
+    );
+    assert.equal(decodeRefreshToken(accessAsRefresh), null);
+  });
+
+  it("validateEnv rejects weak or identical secrets in production", () => {
+    const prevEnv = process.env.NODE_ENV;
+    const prevJwt = process.env.JWT_SECRET;
+    const prevRef = process.env.REFRESH_TOKEN_SECRET;
+    try {
+      process.env.NODE_ENV = "production";
+      process.env.JWT_SECRET = "short";
+      process.env.REFRESH_TOKEN_SECRET = "also-short";
+      assert.throws(() => validateEnv(), /strong secrets/);
+
+      process.env.JWT_SECRET = "a".repeat(32);
+      process.env.REFRESH_TOKEN_SECRET = "a".repeat(32);
+      assert.throws(() => validateEnv(), /distinct/);
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      process.env.JWT_SECRET = prevJwt;
+      process.env.REFRESH_TOKEN_SECRET = prevRef;
+    }
   });
 });

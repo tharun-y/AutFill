@@ -70,7 +70,13 @@ export async function encryptProfile(data, password) {
   combined.set(iv, SALT_LENGTH);
   combined.set(new Uint8Array(ciphertext), SALT_LENGTH + IV_LENGTH);
 
-  return btoa(String.fromCharCode(...combined));
+  // Convert in chunks to avoid call-stack limits on large profiles
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < combined.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, combined.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
 }
 
 /**
@@ -98,6 +104,68 @@ export async function decryptProfile(encryptedBase64, password) {
 
   const decoder = new TextDecoder();
   return JSON.parse(decoder.decode(plaintext));
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64) {
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+
+/**
+ * Generate a non-extractable AES-256-GCM key for wrapping session unlock secrets.
+ * @returns {Promise<CryptoKey>}
+ */
+export async function generateSessionWrapKey() {
+  return crypto.subtle.generateKey(
+    { name: ALGORITHM, length: KEY_LENGTH },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+/**
+ * Encrypt a session secret with a non-extractable AES-GCM CryptoKey.
+ * @param {string} secret
+ * @param {CryptoKey} wrapKey
+ * @returns {Promise<{ iv: string, data: string }>}
+ */
+export async function wrapSessionSecret(secret, wrapKey) {
+  const encoder = new TextEncoder();
+  const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: ALGORITHM, iv },
+    wrapKey,
+    encoder.encode(secret)
+  );
+  return {
+    iv: bytesToBase64(iv),
+    data: bytesToBase64(new Uint8Array(ciphertext)),
+  };
+}
+
+/**
+ * Decrypt a wrapped session secret using the non-extractable AES-GCM CryptoKey.
+ * @param {{ iv: string, data: string }} wrapped
+ * @param {CryptoKey} wrapKey
+ * @returns {Promise<string>}
+ */
+export async function unwrapSessionSecret(wrapped, wrapKey) {
+  const iv = base64ToBytes(wrapped.iv);
+  const ciphertext = base64ToBytes(wrapped.data);
+  const plaintext = await crypto.subtle.decrypt(
+    { name: ALGORITHM, iv },
+    wrapKey,
+    ciphertext
+  );
+  return new TextDecoder().decode(plaintext);
 }
 
 /**

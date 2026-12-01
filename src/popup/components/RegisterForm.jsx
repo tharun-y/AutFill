@@ -1,15 +1,8 @@
 import { useState } from "react";
 import { PasswordInput } from "../../shared/components/PasswordInput.jsx";
+import { PASSWORD_RULES } from "../../shared/constants/passwordRules.js";
 
-const PASSWORD_RULES = [
-  { label: "8+ characters", test: (p) => p.length >= 8 },
-  { label: "Uppercase letter", test: (p) => /[A-Z]/.test(p) },
-  { label: "Lowercase letter", test: (p) => /[a-z]/.test(p) },
-  { label: "Number", test: (p) => /[0-9]/.test(p) },
-  { label: "Special character", test: (p) => /[^A-Za-z0-9]/.test(p) },
-];
-
-export function RegisterForm({ onRegister, onSwitchToLogin }) {
+export function RegisterForm({ onRegister, onVerificationRequired, onSwitchToLogin }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -39,8 +32,19 @@ export function RegisterForm({ onRegister, onSwitchToLogin }) {
 
     setLoading(true);
     try {
-      await onRegister(trimmedEmail, password);
+      const result = await onRegister(trimmedEmail, password);
+      if (result?.requiresVerification && onVerificationRequired) {
+        onVerificationRequired(
+          result.email || trimmedEmail,
+          password,
+          result.resendCooldownSeconds || 60
+        );
+      }
     } catch (err) {
+      if (err?.requiresVerification && onVerificationRequired) {
+        onVerificationRequired(err.email || trimmedEmail, password, 0);
+        return;
+      }
       setError(err.message || "Registration failed. Please try again.");
     } finally {
       setLoading(false);
@@ -48,7 +52,7 @@ export function RegisterForm({ onRegister, onSwitchToLogin }) {
   }
 
   return (
-    <div className="w-[380px] bg-white text-black p-6">
+    <div className="w-full max-w-[380px] bg-white text-black p-6">
       <div className="flex items-center gap-3 pb-5 mb-5 border-b border-neutral-200">
         <div className="w-9 h-9 rounded-md bg-black text-white flex items-center justify-center font-bold text-base tracking-tight">
           A

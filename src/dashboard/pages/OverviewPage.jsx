@@ -33,15 +33,17 @@ export function OverviewPage({ user, profile, completion, syncStatus, lastSynced
 
         <div className="bg-white rounded-md border border-neutral-200 p-5">
           <div className="text-xs font-medium uppercase tracking-wider text-neutral-500 mb-2">
-            Sync Status
+            Vault Protection
           </div>
-          <div className="text-lg font-semibold text-black capitalize">{syncStatus || "idle"}</div>
+          <div className="text-lg font-semibold text-black">
+            {syncStatus === "synced" ? "Encrypted & Backed Up" : "Encrypted Locally"}
+          </div>
           <div className="text-xs text-neutral-500 mt-2">
             {lastSyncedAt
-              ? `Synced ${new Date(lastSyncedAt).toLocaleDateString()}`
+              ? `Updated ${new Date(lastSyncedAt).toLocaleDateString()}`
               : profile?.lastModified
-              ? `Modified ${new Date(profile.lastModified).toLocaleDateString()}`
-              : "Not synced yet"}
+              ? `Updated ${new Date(profile.lastModified).toLocaleDateString()}`
+              : "Ready to set up"}
           </div>
         </div>
       </div>

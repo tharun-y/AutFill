@@ -19,6 +19,12 @@ const syncValidator = [
     .withMessage('version must be a positive integer')
     .toInt(),
 
+  body('baseVersion')
+    .optional()
+    .isInt({ min: 0 })
+    .withMessage('baseVersion must be a non-negative integer')
+    .toInt(),
+
   body('dataHash')
     .optional()
     .isString()

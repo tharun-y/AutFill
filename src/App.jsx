@@ -1,13 +1,22 @@
-import { useState } from "react";
 import { useAuth } from "./shared/hooks/useAuth.js";
-import { LoginForm } from "./popup/components/LoginForm.jsx";
-import { RegisterForm } from "./popup/components/RegisterForm.jsx";
+import { AuthFlow } from "./popup/components/AuthFlow.jsx";
 import { PopupMain } from "./popup/components/PopupMain.jsx";
 import "./index.css";
 
 function App() {
-  const { user, accessToken, loading, login, register, logout } = useAuth();
-  const [authView, setAuthView] = useState("login"); // "login" | "register"
+  const {
+    user,
+    accessToken,
+    loading,
+    login,
+    register,
+    verifyEmail,
+    resendOtp,
+    forgotPassword,
+    validateResetToken,
+    resetPassword,
+    logout,
+  } = useAuth();
 
   function openDashboard(page) {
     const query = page ? `?page=${page}` : "";
@@ -27,21 +36,24 @@ function App() {
   }
 
   if (!user) {
-    return authView === "login" ? (
-      <LoginForm
-        onLogin={login}
-        onSwitchToRegister={() => setAuthView("register")}
-      />
-    ) : (
-      <RegisterForm
-        onRegister={register}
-        onSwitchToLogin={() => setAuthView("login")}
-      />
+    return (
+      <div className="w-[380px] bg-white text-black">
+        <AuthFlow
+          login={login}
+          register={register}
+          verifyEmail={verifyEmail}
+          resendOtp={resendOtp}
+          forgotPassword={forgotPassword}
+          validateResetToken={validateResetToken}
+          resetPassword={resetPassword}
+        />
+      </div>
     );
   }
 
   return (
     <PopupMain
+      key={user.email}
       user={user}
       accessToken={accessToken}
       onLogout={logout}

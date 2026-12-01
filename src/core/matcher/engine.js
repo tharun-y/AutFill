@@ -32,20 +32,33 @@ export function categorizeConfidence(score) {
 export function matchSingleField(detectedField) {
 
   // Skip fields we should never fill
-  const skipTypes = ["password", "otp", "captcha", "submit", "button", "image", "reset", "hidden"];
+  const skipTypes = ["password", "otp", "captcha", "submit", "button", "image", "reset", "hidden", "file"];
   const fieldType = normalize(detectedField.type || "");
   if (skipTypes.includes(fieldType)) {
     return { profileKey: null, score: 0, confidence: CONFIDENCE.LOW, signals: {} };
   }
 
-  // Skip payment-related fields
-  const skipPatterns = ["cvv", "cvc", "card number", "credit card", "otp", "captcha", "token"];
+  const skipAutocomplete = [
+    "current password", "new password", "one time code",
+    "cc number", "cc exp", "cc csc",
+  ];
+  const fieldAutocomplete = normalize(detectedField.autocomplete || "");
+  if (skipAutocomplete.includes(fieldAutocomplete)) {
+    return { profileKey: null, score: 0, confidence: CONFIDENCE.LOW, signals: {} };
+  }
+
+  // Skip payment-related and security fields
+  const skipPatterns = [
+    "cvv", "cvc", "card number", "credit card", "debit card",
+    "otp", "one time", "captcha", "recaptcha", "hcaptcha",
+    "turnstile", "password", "csrf", "verification code", "security code",
+  ];
   const fieldLabel = normalize(detectedField.label || "");
   const fieldName = normalize(detectedField.name || "");
   const fieldPlaceholder = normalize(detectedField.placeholder || "");
   const combined = `${fieldLabel} ${fieldName} ${fieldPlaceholder}`;
 
-  if (skipPatterns.some((p) => combined.includes(p))) {
+  if (skipPatterns.some((p) => combined.includes(p)) || /\btoken\b/.test(combined)) {
     return { profileKey: null, score: 0, confidence: CONFIDENCE.LOW, signals: {} };
   }
 

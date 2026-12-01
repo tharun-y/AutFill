@@ -6,6 +6,7 @@ require('dotenv').config();
 const { validateEnv } = require('./config/env');
 validateEnv(); // throws if required vars are missing
 
+const path = require('path');
 const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
@@ -27,22 +28,83 @@ const PORT = process.env.PORT || 5000;
 const isDev = process.env.NODE_ENV !== 'production';
 
 // ─── CORS ─────────────────────────────────────────────────────────────────────
-const allowedOrigins = [
-  process.env.FRONTEND_URL, // e.g. chrome-extension://<ext-id>
-];
-if (isDev) {
-  allowedOrigins.push('http://localhost:5173'); // Vite dev server
-  allowedOrigins.push('http://localhost:3000');
+function parseConfiguredExtensionOrigins() {
+  const configured = new Set();
+  const candidates = [
+    process.env.EXTENSION_ID,
+    ...(process.env.EXTENSION_IDS || '').split(','),
+    process.env.FRONTEND_URL,
+  ];
+
+  for (const raw of candidates) {
+    const val = String(raw || '').trim();
+    if (!val || val === 'chrome-extension://') continue;
+    if (val.startsWith('chrome-extension://')) {
+      const origin = val.replace(/\/+$/, '');
+      if (origin.length > 'chrome-extension://'.length) {
+        configured.add(origin);
+      }
+    } else if (/^[a-p]{32}$/i.test(val)) {
+      configured.add(`chrome-extension://${val.toLowerCase()}`);
+    }
+  }
+  return configured;
+}
+
+function buildAllowedOrigins() {
+  const allowed = new Set();
+  const add = (val) => {
+    const cleaned = String(val || '').trim().replace(/\/+$/, '');
+    if (cleaned && cleaned !== 'chrome-extension://') {
+      allowed.add(cleaned);
+    }
+  };
+
+  add(process.env.FRONTEND_URL);
+  add(process.env.APP_BASE_URL);
+
+  if (isDev) {
+    add('http://localhost:5173');
+    add('http://localhost:3000');
+    add('http://localhost:5000');
+  }
+  return allowed;
+}
+
+const configuredExtensionOrigins = parseConfiguredExtensionOrigins();
+if (!isDev && configuredExtensionOrigins.size === 0 && process.env.NODE_ENV !== 'test') {
+  console.warn(
+    '⚠️  EXTENSION_ID is not configured; allowing any chrome-extension:// origin until EXTENSION_ID is set.'
+  );
 }
 
 const corsOptions = {
   origin: (origin, callback) => {
-    // Allow requests with no origin (mobile apps, curl, Postman)
+    // Allow requests with no origin (same-origin browser navigation, curl, Postman)
     if (!origin) return callback(null, true);
-    // Allow any chrome-extension:// origin
-    if (origin.startsWith('chrome-extension://')) return callback(null, true);
-    if (allowedOrigins.includes(origin)) return callback(null, true);
-    callback(new Error(`CORS: origin ${origin} not allowed`));
+
+    const normalizedOrigin = origin.trim().replace(/\/+$/, '');
+    const allowedOrigins = buildAllowedOrigins();
+    const extOrigins = parseConfiguredExtensionOrigins();
+
+    if (normalizedOrigin.startsWith('chrome-extension://')) {
+      // Once extension ID(s) are configured, strictly allow only those extension origins
+      if (extOrigins.size > 0) {
+        if (extOrigins.has(normalizedOrigin)) {
+          return callback(null, true);
+        }
+        const corsError = new Error('CORS: extension origin not allowed');
+        corsError.status = 403;
+        return callback(corsError);
+      }
+      // Unconfigured fallback (local unpacked dev or initial setup)
+      return callback(null, true);
+    }
+
+    if (allowedOrigins.has(normalizedOrigin)) return callback(null, true);
+    const corsError = new Error('CORS: origin not allowed');
+    corsError.status = 403;
+    return callback(corsError);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
@@ -64,16 +126,32 @@ app.use(express.json({ limit: '2mb' })); // profile blobs can be moderately larg
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-// Global rate limiter
-app.use(apiLimiter);
-
-// ─── Health check ─────────────────────────────────────────────────────────────
+// ─── Health check (exempt from rate limiting for platform probes) ──────────────
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
+// Global rate limiter
+app.use(apiLimiter);
+
+// ─── Prevent caching of sensitive auth & password-reset responses ─────────────
+function noStore(_req, res, next) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+}
+
+// ─── Hosted Password Reset Page (for email reset links) ───────────────────────
+app.get('/reset-password', noStore, (_req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'reset-password.html'));
+});
+
+app.get('/reset-password.js', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'reset-password.js'));
+});
+
 // ─── API Routes ───────────────────────────────────────────────────────────────
-app.use('/api/auth', authRoutes);
+app.use('/api/auth', noStore, authRoutes);
 app.use('/api/profile', profileRoutes);
 app.use('/api/ai', aiRoutes);
 
@@ -86,8 +164,8 @@ app.use((_req, res) => {
 // eslint-disable-next-line no-unused-vars
 app.use((err, _req, res, _next) => {
   // Never expose stack traces in production
-  const message = isDev ? err.message : 'Internal server error';
-  console.error('Unhandled error:', err);
+  const message = isDev ? err.message : err.status === 403 ? err.message : 'Internal server error';
+  console.error('Unhandled error:', isDev ? err : err.message);
   return error(res, message, err.status || 500);
 });
 
@@ -104,6 +182,8 @@ async function bootstrap() {
   }
 }
 
-bootstrap();
+if (require.main === module) {
+  bootstrap();
+}
 
 module.exports = app; // exported for testing
