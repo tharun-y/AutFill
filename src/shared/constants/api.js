@@ -21,5 +21,6 @@ export const API_ENDPOINTS = {
   },
   AI: {
     CLASSIFY: `${API_BASE}/api/ai/classify-field`,
+    MATCH_FIELDS: `${API_BASE}/api/ai/match-fields`,
   },
 };

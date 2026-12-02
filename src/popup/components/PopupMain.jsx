@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { matchFields } from "../../core/matcher/engine.js";
+import { resolveAmbiguousFieldsWithGroq } from "../../core/matcher/groqMatcher.js";
 import {
   getProfileMeta,
   loadSessionVaultSecret,
@@ -125,11 +126,20 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
       const response = await chrome.runtime.sendMessage({ type: "INSPECT_ACTIVE_TAB" });
       if (!response?.success) throw new Error(response?.error || "Inspection failed.");
 
-      const matched = matchFields(response.data?.fields || [], profile);
-      console.log(`[Popup] Page inspected: totalFields=${response.data?.totalFields ?? 0}`);
+      const localMatched = matchFields(response.data?.fields || [], profile);
+      const { fields: finalMatched, source: aiSource } = await resolveAmbiguousFieldsWithGroq(
+        localMatched,
+        profile,
+        accessToken,
+        response.data?.page
+      );
+      console.log(
+        `[Popup] Page inspected: totalFields=${response.data?.totalFields ?? 0} matchSource=${aiSource}`
+      );
       setResult({
         ...response.data,
-        fields: matched,
+        fields: finalMatched,
+        aiSource,
       });
     } catch (err) {
       console.error("[Popup] Inspect error:", err.message);
@@ -325,7 +335,13 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
               </div>
               <div className="border border-neutral-200 bg-neutral-50 rounded-md p-2 text-center">
                 <div className="text-base font-bold text-black">{highConfidence}</div>
-                <div className="text-[11px] text-neutral-500">High conf.</div>
+                <div className="text-[11px] text-neutral-500">
+                  {result.aiSource === "groq"
+                    ? "Strong (AI)"
+                    : result.aiSource === "cache"
+                    ? "Strong (Cached)"
+                    : "High conf."}
+                </div>
               </div>
             </div>
 

@@ -505,6 +505,26 @@ export function ProfilePage({
                   className="w-full px-3 py-2 text-sm bg-neutral-50 text-black border border-neutral-300 rounded-md focus:outline-none focus:ring-1 focus:ring-black focus:border-black h-20 resize-none"
                 />
               </div>
+              <div className="col-span-2">
+                <InputField
+                  label="Permanent / Residential Address (if different)"
+                  value={profile.address?.permanentAddress}
+                  onChange={(v) => updateField("address", "permanentAddress", v)}
+                  placeholder="Permanent or residential address"
+                />
+              </div>
+              <InputField
+                label="Shipping / Delivery Address"
+                value={profile.address?.shippingAddress}
+                onChange={(v) => updateField("address", "shippingAddress", v)}
+                placeholder="Delivery address"
+              />
+              <InputField
+                label="Billing Address"
+                value={profile.address?.billingAddress}
+                onChange={(v) => updateField("address", "billingAddress", v)}
+                placeholder="Billing address"
+              />
             </div>
           )}
 

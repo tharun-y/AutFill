@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FIELD_DICTIONARY } from "../../core/mapping/fieldDictionary.js";
-import { resolveProfileValue } from "../../core/matcher/engine.js";
+import { resolveProfileValue, categorizeConfidence } from "../../core/matcher/engine.js";
+import { matchOption, matchMultiOptions } from "../../core/matcher/optionMatcher.js";
 import { API_ENDPOINTS } from "../../shared/constants/api.js";
 import { authorizedFetch } from "../../shared/utils/authFetch.js";
 
@@ -11,21 +12,61 @@ const CONFIDENCE_COLORS = {
 };
 
 const CONFIDENCE_LABELS = {
-  high: "High",
-  medium: "Med",
-  low: "Low",
+  high: "Strong",
+  medium: "Confirm",
+  low: "Manual",
 };
 
 const PROFILE_KEY_OPTIONS = Object.keys(FIELD_DICTIONARY);
+const DEPENDENT_PARENTS = {
+  state: "country",
+  district: "state",
+  city: "state",
+};
+
+function getOptionPreview(field) {
+  const val = field.match?.value;
+  if (!val || !Array.isArray(field.options) || field.options.length === 0) {
+    return null;
+  }
+  if (field.controlType === "checkbox-group") {
+    const matched = matchMultiOptions(val, field.options);
+    return matched.length > 0
+      ? { ok: true, text: matched.map((m) => m.label || m.value).join(", ") }
+      : { ok: false, text: "No matching checkbox option" };
+  }
+  if (
+    field.controlType === "select-one" ||
+    field.controlType === "radio-group" ||
+    field.controlType === "custom-dropdown"
+  ) {
+    const res = matchOption(val, field.options, field.match?.optionAliases || null);
+    if (res.matchedOption) {
+      return {
+        ok: true,
+        text: res.matchedOption.label || res.matchedOption.value,
+      };
+    }
+    return {
+      ok: false,
+      text: res.ambiguous ? "Ambiguous option" : "No matching option",
+    };
+  }
+  return null;
+}
 
 export function AutofillReviewPage({ matchedFields, profile, accessToken, onExecute, onBack }) {
   const [fields, setFields] = useState(matchedFields);
   const [selected, setSelected] = useState(() => {
     const init = {};
     matchedFields.forEach((field) => {
+      // Only 95-100% strong, unambiguous, non-consent matches are pre-selected automatically
       if (
+        !field.isConsent &&
+        !field.match?.isConsent &&
         field.match?.profileKey &&
-        (field.match?.confidence === "high" || field.match?.confidence === "medium") &&
+        field.match?.confidence === "high" &&
+        !field.match?.requiresConfirmation &&
         field.match?.value
       ) {
         init[field.index] = true;
@@ -39,7 +80,9 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
   const [results, setResults] = useState(null);
   const [error, setError] = useState("");
 
-  const fillableFields = fields.filter((f) => f.match?.profileKey && f.match?.value);
+  const fillableFields = fields.filter(
+    (f) => f.match?.profileKey && f.match?.value && !f.isConsent
+  );
   const selectedCount = Object.values(selected).filter(Boolean).length;
 
   function toggleAll() {
@@ -58,8 +101,15 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
     setSelected((prev) => ({ ...prev, [index]: !prev[index] }));
   }
 
-  function handleChangeMapping(fieldIndex, newKey) {
+  function handleChangeMapping(fieldIndex, newKey, aiMeta = null) {
     const resolved = newKey ? resolveProfileValue(profile, newKey) : null;
+    const scoreNum = aiMeta?.confidence ? Math.round(aiMeta.confidence * 100) : newKey ? 100 : 0;
+    const conf = newKey
+      ? aiMeta?.confidence
+        ? categorizeConfidence(aiMeta.confidence)
+        : "high"
+      : "low";
+
     setFields((prev) =>
       prev.map((f) =>
         f.index === fieldIndex
@@ -69,8 +119,11 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
                 ...f.match,
                 profileKey: newKey || null,
                 value: resolved ?? "",
-                confidence: newKey ? "high" : "low",
-                score: newKey ? 100 : 0,
+                confidence: conf,
+                score: scoreNum,
+                requiresConfirmation: conf !== "high",
+                reason: aiMeta?.reason || "",
+                source: aiMeta ? "groq" : "manual",
               },
             }
           : f
@@ -102,6 +155,8 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
             id: field.id,
             type: field.type,
             autocomplete: field.autocomplete,
+            sectionTitle: field.sectionTitle,
+            nearbyHeading: field.nearbyHeading,
           }),
         },
         accessToken
@@ -111,7 +166,10 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
       const suggestedKey = json.data?.suggestion || json.data?.profileKey;
       console.log(`[AutofillReview] AI suggestion source=${json.data?.source} key=${suggestedKey}`);
       if (suggestedKey && FIELD_DICTIONARY[suggestedKey]) {
-        handleChangeMapping(field.index, suggestedKey);
+        handleChangeMapping(field.index, suggestedKey, {
+          confidence: 0.9,
+          reason: `Suggested via ${json.data?.source || "AI"}`,
+        });
       } else {
         setError(`No matching profile field found for "${field.label}".`);
       }
@@ -127,12 +185,16 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
     setExecuting(true);
     setError("");
     try {
-      const fieldMappings = fillableFields
-        .filter((f) => selected[f.index])
+      const fieldMappings = fields
+        .filter((f) => selected[f.index] && f.match?.value)
         .map((f) => ({
           index: f.index,
           value: f.match.value,
           overwrite: false,
+          profileKey: f.match.profileKey || undefined,
+          dependsOn: DEPENDENT_PARENTS[f.match.profileKey] || undefined,
+          optionAliases: f.match.optionAliases || undefined,
+          explicitConsentApproved: Boolean(f.isConsent && selected[f.index]),
         }));
 
       const result = await onExecute(fieldMappings);
@@ -145,21 +207,29 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
   }
 
   if (results) {
-    const skipped = (results.results || []).filter((r) => !r.success);
+    const failed = (results.results || []).filter((r) => !r.success);
     return (
       <div className="p-5 bg-white text-black">
-        <div className="text-center py-8 border border-neutral-200 rounded-md mb-4 px-4">
+        <div className="text-center py-6 border border-neutral-200 rounded-md mb-4 px-4">
           <div className="w-10 h-10 mx-auto mb-3 rounded-full bg-black text-white flex items-center justify-center font-bold text-sm">
-            OK
+            {failed.length === 0 ? "OK" : "!"}
           </div>
           <h2 className="text-sm font-semibold text-black">Autofill Complete</h2>
           <p className="text-xs text-neutral-500 mt-1">
             {results.successCount} of {selectedCount} fields filled.
           </p>
-          {skipped.length > 0 && (
-            <p className="text-[11px] text-neutral-500 mt-2">
-              {skipped.length} skipped ({skipped[0]?.reason || "could not fill"}).
-            </p>
+          {failed.length > 0 && (
+            <div className="mt-3 text-left space-y-1 max-h-28 overflow-y-auto border-t border-neutral-200 pt-2">
+              {failed.map((item) => {
+                const matchField = fields.find((f) => f.index === item.index);
+                return (
+                  <p key={item.index} className="text-[11px] text-neutral-600">
+                    • <span className="font-medium text-black">{matchField?.label || `#${item.index}`}</span>:{" "}
+                    {item.reason || "Could not fill"}
+                  </p>
+                );
+              })}
+            </div>
           )}
         </div>
         <button
@@ -196,6 +266,7 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
           const hasMatch = !!field.match?.profileKey;
           const hasValue = !!(hasMatch && field.match?.value);
           const isSelected = !!selected[field.index];
+          const optionPreview = getOptionPreview(field);
 
           return (
             <div
@@ -208,7 +279,7 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
                   : "border-neutral-200 bg-neutral-50 opacity-75"
               }`}
             >
-              {hasValue ? (
+              {hasValue && !field.isConsent ? (
                 <input
                   type="checkbox"
                   checked={isSelected}
@@ -221,45 +292,86 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
 
               <div className="flex-1 min-w-0 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-black truncate">{field.label}</span>
-                  {hasMatch && (
-                    <span className={`text-[11px] px-1.5 py-0.5 rounded shrink-0 ${CONFIDENCE_COLORS[field.match.confidence]}`}>
-                      {CONFIDENCE_LABELS[field.match.confidence]} {field.match.score}%
+                  <span className="text-xs font-medium text-black truncate">
+                    {field.label}
+                    {field.controlType && field.controlType !== "text" ? (
+                      <span className="ml-1 text-[10px] text-neutral-400 font-normal">
+                        ({field.controlType})
+                      </span>
+                    ) : null}
+                  </span>
+                  {field.isConsent ? (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded border border-black text-black shrink-0">
+                      Consent
                     </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <select
-                    value={field.match?.profileKey || ""}
-                    onChange={(e) => handleChangeMapping(field.index, e.target.value)}
-                    className="flex-1 text-[11px] px-2 py-1 border border-neutral-300 rounded bg-white text-black focus:outline-none focus:border-black"
-                  >
-                    <option value="">-- Skip / Unmapped --</option>
-                    {PROFILE_KEY_OPTIONS.map((key) => (
-                      <option key={key} value={key}>
-                        {key}
-                      </option>
-                    ))}
-                  </select>
-
-                  {(!hasMatch || field.match?.confidence === "low") && accessToken && (
-                    <button
-                      type="button"
-                      onClick={() => handleAiSuggest(field)}
-                      disabled={aiLoadingIndex === field.index}
-                      className="text-[11px] px-2 py-1 border border-black bg-white text-black rounded hover:bg-neutral-100 shrink-0 cursor-pointer"
-                      title="Ask AI to classify this field (metadata only)"
+                  ) : hasMatch ? (
+                    <span
+                      className={`text-[11px] px-1.5 py-0.5 rounded shrink-0 ${
+                        CONFIDENCE_COLORS[field.match.confidence] || CONFIDENCE_COLORS.low
+                      }`}
                     >
-                      {aiLoadingIndex === field.index ? "..." : "AI"}
-                    </button>
-                  )}
+                      {CONFIDENCE_LABELS[field.match.confidence] || "Match"} {field.match.score}%
+                    </span>
+                  ) : null}
                 </div>
 
-                {hasMatch && (
-                  <div className="text-xs text-neutral-700 truncate font-mono">
-                    {field.match.value ? `"${field.match.value}"` : "(empty in profile)"}
+                {field.isConsent ? (
+                  <div className="text-[11px] text-neutral-600">
+                    Consent / legal agreements are never automatically accepted.
                   </div>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={field.match?.profileKey || ""}
+                        onChange={(e) => handleChangeMapping(field.index, e.target.value)}
+                        className="flex-1 text-[11px] px-2 py-1 border border-neutral-300 rounded bg-white text-black focus:outline-none focus:border-black"
+                      >
+                        <option value="">-- Skip / Unmapped --</option>
+                        {PROFILE_KEY_OPTIONS.map((key) => (
+                          <option key={key} value={key}>
+                            {key}
+                          </option>
+                        ))}
+                      </select>
+
+                      {(!hasMatch || field.match?.confidence !== "high") && accessToken && (
+                        <button
+                          type="button"
+                          onClick={() => handleAiSuggest(field)}
+                          disabled={aiLoadingIndex === field.index}
+                          className="text-[11px] px-2 py-1 border border-black bg-white text-black rounded hover:bg-neutral-100 shrink-0 cursor-pointer"
+                          title="Ask AI to classify this field (metadata only)"
+                        >
+                          {aiLoadingIndex === field.index ? "..." : "AI"}
+                        </button>
+                      )}
+                    </div>
+
+                    {hasMatch && (
+                      <div className="text-xs text-neutral-700 truncate font-mono">
+                        {field.match.value ? `"${field.match.value}"` : "(empty in profile)"}
+                      </div>
+                    )}
+
+                    {optionPreview && (
+                      <div
+                        className={`text-[11px] ${
+                          optionPreview.ok ? "text-neutral-600" : "text-black font-medium"
+                        }`}
+                      >
+                        {optionPreview.ok
+                          ? `Selects: ${optionPreview.text}`
+                          : optionPreview.text}
+                      </div>
+                    )}
+
+                    {field.match?.reason && (
+                      <div className="text-[10px] text-neutral-500 leading-snug">
+                        {field.match.reason}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>

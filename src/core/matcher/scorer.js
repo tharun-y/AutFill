@@ -1,7 +1,10 @@
 /**
  * AutFill Field Scorer
- * Computes similarity scores between a detected form field and profile field patterns.
+ * Multi-signal scoring using exact match, known alias match, HTML attributes,
+ * data-type compatibility, surrounding form context, and anti-pattern checks.
  */
+
+import { checkDataTypeCompatibility } from "./compatibility.js";
 
 /**
  * Normalize text for comparison.
@@ -11,16 +14,47 @@
 export function normalize(text) {
   if (!text) return "";
   return text
+    .toString()
     .toLowerCase()
-    .replace(/[_\-/\\.]/g, " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/['’`]+/g, "")
+    .replace(/[?!*:;()[\]{}"]+/g, " ")
+    .replace(/[_\-/\\.,]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
+const QUESTION_STOP_WORDS = new Set([
+  "what", "is", "your", "the", "a", "an", "are", "you", "do", "does",
+  "please", "enter", "provide", "type", "select", "choose", "tell", "us", "me", "here",
+]);
+
+function meaningfulWords(normStr) {
+  const words = normStr.split(" ").filter(Boolean);
+  const filtered = words.filter((w) => !QUESTION_STOP_WORDS.has(w));
+  return filtered.length > 0 ? filtered : words;
+}
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /**
- * Score an exact match (1.0) or word overlap score.
- * @param {string} needle - what we're looking for
- * @param {string} haystack - what we're searching in
+ * Word-boundary safe phrase check so short tokens like "male" don't match "female".
+ */
+function hasWholePhrase(haystackNorm, needleNorm) {
+  if (!haystackNorm || !needleNorm) return false;
+  if (haystackNorm === needleNorm) return true;
+  const re = new RegExp(`(?:^|\\s)${escapeRegExp(needleNorm)}(?:$|\\s)`);
+  return re.test(haystackNorm);
+}
+
+/**
+ * Score an exact match (1.0), whole-phrase alias match (0.96), or word overlap score.
+ * Ignores question filler words ("what", "is", "your", etc.) so unrelated questions
+ * like "What is your age?" never match "your name" via shared stop words.
+ * @param {string} needle - dictionary pattern
+ * @param {string} haystack - website field attribute
  * @returns {number} 0–1
  */
 export function overlapScore(needle, haystack) {
@@ -28,14 +62,29 @@ export function overlapScore(needle, haystack) {
   const h = normalize(haystack);
   if (!n || !h) return 0;
   if (n === h) return 1.0;
-  if (h.includes(n)) return 0.9;
-  if (n.includes(h)) return 0.85;
+  if (hasWholePhrase(h, n)) return 0.96;
+  if (hasWholePhrase(n, h) && h.length >= 4) return 0.85;
 
-  const nWords = new Set(n.split(" "));
-  const hWords = new Set(h.split(" "));
+  const nWords = new Set(meaningfulWords(n));
+  const hWords = new Set(meaningfulWords(h));
+  if (nWords.size === 0 || hWords.size === 0) return 0;
+
   const intersection = [...nWords].filter((w) => hWords.has(w)).length;
+  if (intersection === 0) return 0;
   const union = new Set([...nWords, ...hWords]).size;
   return intersection / union;
+}
+
+function bestPatternScore(patterns, text) {
+  const clean = normalize(text);
+  if (!clean || !patterns?.length) return 0;
+  let best = 0;
+  for (const p of patterns) {
+    const s = overlapScore(p, clean);
+    if (s > best) best = s;
+    if (best === 1.0) break;
+  }
+  return best;
 }
 
 /**
@@ -44,105 +93,177 @@ export function overlapScore(needle, haystack) {
  * @param {object} detectedField - from DOM inspector
  * @param {string} profileKey - profile field key (e.g. "firstName")
  * @param {object} fieldDef - from FIELD_DICTIONARY
- * @returns {{ score: number, signals: object }}
+ * @returns {{ score: number, signals: object, incompatibleReason?: string }}
  */
 export function computeMatchScore(detectedField, profileKey, fieldDef) {
   const signals = {};
-  let totalScore = 0;
-  let weights = 0;
 
-  // ── 1. HTML autocomplete attribute (highest signal)
-  if (detectedField.autocomplete && fieldDef.autocomplete?.length) {
-    const autocompleteMatch = fieldDef.autocomplete.some(
-      (a) => normalize(a) === normalize(detectedField.autocomplete)
-    );
-    if (autocompleteMatch) {
-      signals.autocomplete = 1.0;
-      totalScore += 1.0 * 3;
-      weights += 3;
-    }
+  // ── 0. Hard data-type compatibility check (never overridden)
+  const compat = checkDataTypeCompatibility(detectedField, profileKey, fieldDef);
+  if (!compat.compatible) {
+    signals.dataTypeCompatible = 0;
+    return { score: 0, signals, incompatibleReason: compat.reason };
   }
+  signals.dataTypeCompatible = 1.0;
 
-  // ── 2. Input type compatibility
-  if (fieldDef.inputTypes?.length && detectedField.type) {
-    const typeMatch = fieldDef.inputTypes.includes(detectedField.type.toLowerCase());
-    signals.inputType = typeMatch ? 1.0 : 0;
-    totalScore += signals.inputType * 1;
-    weights += 1;
-  }
-
-  // ── 3. Label matching (high signal)
-  if (detectedField.label) {
-    const labelScores = fieldDef.patterns.map((p) =>
-      overlapScore(p, detectedField.label)
-    );
-    const bestLabel = Math.max(...labelScores, 0);
-    signals.label = bestLabel;
-    totalScore += bestLabel * 2.5;
-    weights += 2.5;
-  }
-
-  // ── 4. Placeholder matching
-  if (detectedField.placeholder) {
-    const pScores = fieldDef.patterns.map((p) =>
-      overlapScore(p, detectedField.placeholder)
-    );
-    const bestPlaceholder = Math.max(...pScores, 0);
-    signals.placeholder = bestPlaceholder;
-    totalScore += bestPlaceholder * 1.5;
-    weights += 1.5;
-  }
-
-  // ── 5. Name attribute matching
-  if (detectedField.name) {
-    const nScores = fieldDef.patterns.map((p) =>
-      overlapScore(p, detectedField.name)
-    );
-    const bestName = Math.max(...nScores, 0);
-    signals.name = bestName;
-    totalScore += bestName * 1.5;
-    weights += 1.5;
-  }
-
-  // ── 6. ID attribute matching
-  if (detectedField.id) {
-    const idScores = fieldDef.patterns.map((p) =>
-      overlapScore(p, detectedField.id)
-    );
-    const bestId = Math.max(...idScores, 0);
-    signals.id = bestId;
-    totalScore += bestId * 1.0;
-    weights += 1.0;
-  }
-
-  // ── 7. Anti-pattern penalty / disqualification
+  // ── 1. Anti-pattern disqualification (check label, ariaLabel, placeholder, name, id, context)
   const antiMatch = (anti, text) => {
     const a = normalize(anti);
     const t = normalize(text);
     if (!a || !t) return 0;
     if (t === a) return 1.0;
-    if (t.includes(a)) return 0.95;
+    if (hasWholePhrase(t, a)) return 0.95;
     return 0;
   };
 
-  const antiScore = fieldDef.antiPatterns?.reduce((acc, anti) => {
-    const labelPenalty = antiMatch(anti, detectedField.label || "");
-    const namePenalty = antiMatch(anti, detectedField.name || "");
-    const idPenalty = antiMatch(anti, detectedField.id || "");
-    return Math.max(acc, labelPenalty, namePenalty, idPenalty);
-  }, 0) || 0;
+  const primaryText = [
+    detectedField.label || "",
+    detectedField.ariaLabel || "",
+    detectedField.placeholder || "",
+    detectedField.name || "",
+    detectedField.id || "",
+  ].join(" ");
+
+  const contextText = [
+    detectedField.sectionTitle || "",
+    detectedField.nearbyHeading || "",
+    detectedField.surroundingText || "",
+  ].join(" ");
+
+  const antiScore =
+    fieldDef.antiPatterns?.reduce((acc, anti) => {
+      const primaryPen = antiMatch(anti, primaryText);
+      const contextPen = antiMatch(anti, contextText) * 0.9;
+      return Math.max(acc, primaryPen, contextPen);
+    }, 0) || 0;
 
   if (antiScore >= 0.85) {
     signals.antiPatternDisqualified = antiScore;
     return { score: 0, signals };
   }
 
-  if (antiScore > 0.7) {
-    signals.antiPatternPenalty = -antiScore;
-    totalScore -= antiScore * 2;
+  // ── 2. HTML autocomplete attribute (gold-standard signal)
+  let autocompleteScore = 0;
+  if (detectedField.autocomplete && fieldDef.autocomplete?.length) {
+    const acNorm = normalize(detectedField.autocomplete);
+    const acMatch = fieldDef.autocomplete.some((a) => normalize(a) === acNorm);
+    if (acMatch) {
+      autocompleteScore = 1.0;
+      signals.autocomplete = 1.0;
+    }
   }
 
-  const finalScore = weights > 0 ? totalScore / weights : 0;
+  // ── 3. Primary label & ARIA label (exact/alias matches should NOT be penalized)
+  const labelText = detectedField.label || detectedField.ariaLabel || "";
+  const labelScore = bestPatternScore(fieldDef.patterns, labelText);
+  if (labelText) signals.label = labelScore;
+
+  const ariaScore = detectedField.ariaLabel
+    ? bestPatternScore(fieldDef.patterns, detectedField.ariaLabel)
+    : 0;
+  if (detectedField.ariaLabel) signals.ariaLabel = ariaScore;
+
+  // ── 4. Placeholder, name, id
+  const placeholderScore = detectedField.placeholder
+    ? bestPatternScore(fieldDef.patterns, detectedField.placeholder)
+    : 0;
+  if (detectedField.placeholder) signals.placeholder = placeholderScore;
+
+  const nameScore = detectedField.name
+    ? bestPatternScore(fieldDef.patterns, detectedField.name)
+    : 0;
+  if (detectedField.name) signals.name = nameScore;
+
+  const idScore = detectedField.id
+    ? bestPatternScore(fieldDef.patterns, detectedField.id)
+    : 0;
+  if (detectedField.id) signals.id = idScore;
+
+  // ── 5. Profile key exact/alias match (e.g. website field named "permanentAddress")
+  const keyMatchScore = Math.max(
+    overlapScore(profileKey, labelText),
+    overlapScore(profileKey, detectedField.name || ""),
+    overlapScore(profileKey, detectedField.id || "")
+  );
+  if (keyMatchScore > 0) signals.profileKeyMatch = keyMatchScore;
+
+  // ── 6. Surrounding form context (headings, fieldsets, descriptions)
+  const ctxScore = contextText.trim()
+    ? bestPatternScore(fieldDef.patterns, contextText)
+    : 0;
+  if (contextText.trim()) signals.context = ctxScore;
+
+  // ── 7. Input type / control compatibility signal
+  let inputTypeScore = 0.5;
+  const controlType = (detectedField.controlType || detectedField.type || "").toLowerCase();
+  const htmlType = (detectedField.type || "").toLowerCase();
+  if (fieldDef.inputTypes?.length) {
+    const matchesControl =
+      fieldDef.inputTypes.includes(htmlType) || fieldDef.inputTypes.includes(controlType);
+    inputTypeScore = matchesControl ? 1.0 : 0.3;
+    signals.inputType = inputTypeScore;
+  }
+
+  // ── 8. Combine signals without unfairly dragging down exact/known-alias matches
+  const bestPrimaryTextScore = Math.max(labelScore, ariaScore, keyMatchScore);
+
+  let finalScore = 0;
+
+  if (autocompleteScore === 1.0 && (bestPrimaryTextScore >= 0.7 || !labelText)) {
+    // Strong HTML autocomplete + compatible label
+    finalScore = 0.98;
+  } else if (bestPrimaryTextScore >= 0.96) {
+    // Exact or known alias match on primary label/key + compatible data type
+    // Boost slightly with inputType/context/name agreement; do NOT penalize valid aliases!
+    const supportBonus =
+      (inputTypeScore >= 1.0 ? 0.015 : 0) +
+      (Math.max(nameScore, placeholderScore, ctxScore) >= 0.8 ? 0.01 : 0);
+    finalScore = Math.min(0.99, 0.955 + supportBonus);
+  } else {
+    // Weighted blend of all available signals
+    let total = 0;
+    let weightSum = 0;
+    const addSignal = (val, weight) => {
+      total += val * weight;
+      weightSum += weight;
+    };
+
+    if (autocompleteScore > 0) addSignal(autocompleteScore, 3.0);
+    if (labelText) addSignal(Math.max(labelScore, ariaScore), 3.0);
+    if (detectedField.placeholder) addSignal(placeholderScore, 1.5);
+    if (detectedField.name) addSignal(nameScore, 1.5);
+    if (detectedField.id) addSignal(idScore, 1.0);
+    if (contextText.trim()) addSignal(ctxScore, 1.25);
+    addSignal(inputTypeScore, 1.0);
+
+    finalScore = weightSum > 0 ? total / weightSum : 0;
+
+    // Context disambiguation boost: e.g. label="Address" inside "Shipping Information" section
+    if (ctxScore >= 0.9 && bestPrimaryTextScore >= 0.5) {
+      finalScore = Math.max(finalScore, 0.88);
+    }
+
+    // Do not allow inputType alone (e.g. type="text") to create a false match when text signals are zero
+    const maxTextSignal = Math.max(
+      autocompleteScore,
+      labelScore,
+      ariaScore,
+      placeholderScore,
+      nameScore,
+      idScore,
+      keyMatchScore,
+      ctxScore
+    );
+    if (maxTextSignal < 0.25) {
+      finalScore = 0;
+    }
+  }
+
+  if (antiScore > 0.7) {
+    signals.antiPatternPenalty = -antiScore;
+    finalScore -= antiScore * 0.4;
+  }
+
   return {
     score: Math.max(0, Math.min(1, finalScore)),
     signals,
