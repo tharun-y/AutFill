@@ -1,352 +1,238 @@
 /**
- * AutFill Field Matching Engine
- * Maps detected DOM fields to profile field keys with configurable confidence scoring,
- * data-type compatibility enforcement, ambiguity detection, and multi-schema profile resolution.
+ * AutFill Profile Schema Extractor & Local Operation Resolver
+ *
+ * Security & Architecture Rules:
+ * - Zero hardcoded semantic dictionaries or keyword-matching engines.
+ * - Dynamically extracts profile field structure/paths (never personal values).
+ * - Resolves Groq-suggested field combinations locally using strict allowlisted operations.
+ * - Enforces hard security boundaries (passwords, OTPs, CAPTCHAs, cards, consent).
  */
-
-import { FIELD_DICTIONARY } from "../mapping/fieldDictionary.js";
-import { isConsentField, checkDataTypeCompatibility } from "./compatibility.js";
-import { computeMatchScore, normalize } from "./scorer.js";
 
 export const CONFIDENCE = {
-  HIGH: "high",     // >= STRONG threshold (95–100%: Strong suggested match)
-  MEDIUM: "medium", // >= CONFIRMATION threshold (75–94%: Require user confirmation)
-  LOW: "low",       // < CONFIRMATION threshold (< 75%: Manual mapping required)
+  HIGH: "high",     // >= 0.90
+  MEDIUM: "medium", // 0.75 - 0.89
+  LOW: "low",       // < 0.75
 };
 
-export const DEFAULT_CONFIDENCE_THRESHOLDS = {
-  STRONG: 0.95,
-  CONFIRMATION: 0.75,
-  AMBIGUITY_GAP: 0.08,
-  MIN_MATCH: 0.45,
-};
+export const SUPPORTED_OPERATIONS = new Set([
+  "direct",
+  "concatenate",
+  "age_from_dob",
+]);
 
-/**
- * Categorize a numeric score using configurable thresholds.
- * @param {number} score 0-1
- * @param {object} [thresholds]
- * @returns {'high'|'medium'|'low'}
- */
-export function categorizeConfidence(score, thresholds = DEFAULT_CONFIDENCE_THRESHOLDS) {
-  if (score >= thresholds.STRONG) return CONFIDENCE.HIGH;
-  if (score >= thresholds.CONFIRMATION) return CONFIDENCE.MEDIUM;
+const ALLOWED_SEPARATORS = new Set([" ", ", ", "-", ""]);
+
+const CONSENT_PATTERNS = [
+  /\bterms\b/i,
+  /\bconditions\b/i,
+  /\bprivacy\b/i,
+  /\bpolicy\b/i,
+  /\bconsent\b/i,
+  /\bagree\b/i,
+  /\bdeclaration\b/i,
+  /\bcertify\b/i,
+  /\bnewsletter\b/i,
+  /\bmarketing\b/i,
+  /\bpromotional\b/i,
+  /\bgdpr\b/i,
+  /\bdata\s*sharing\b/i,
+  /\bopt[\s-]?in\b/i,
+];
+
+const SENSITIVE_AUTOCOMPLETE = new Set([
+  "current-password",
+  "new-password",
+  "one-time-code",
+  "cc-number",
+  "cc-exp",
+  "cc-exp-month",
+  "cc-exp-year",
+  "cc-csc",
+]);
+
+const SENSITIVE_PATTERNS = [
+  "password", "passcode", "captcha", "recaptcha", "hcaptcha", "turnstile",
+  "otp", "one time", "one-time", "verification code", "security code",
+  "cvv", "cvc", "card number", "credit card", "debit card", "card expiry",
+  "aadhaar", "aadhar", "pan number", "pan card", "ifsc", "account number",
+  "auth token", "access token", "refresh token", "csrf",
+];
+
+export function categorizeConfidence(score) {
+  const n = Number(score) || 0;
+  if (n >= 0.9) return CONFIDENCE.HIGH;
+  if (n >= 0.75) return CONFIDENCE.MEDIUM;
   return CONFIDENCE.LOW;
 }
 
-const GENERIC_ADDRESS_LABELS = new Set([
-  "address",
-  "your address",
-  "enter address",
-  "street address",
-  "mailing address",
-  "full address",
-]);
+export function isConsentField(detectedField) {
+  if (!detectedField) return false;
+  const controlType = (detectedField.controlType || detectedField.type || "").toLowerCase();
+  if (controlType !== "checkbox" && controlType !== "checkbox-group") return false;
+  const combined = [
+    detectedField.label,
+    detectedField.ariaLabel,
+    detectedField.ariaDescription,
+    detectedField.name,
+    detectedField.id,
+    detectedField.surroundingText,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return CONSENT_PATTERNS.some((re) => re.test(combined));
+}
 
-function hasSpecificAddressCue(detectedField) {
-  const combined = normalize(
-    [
-      detectedField.label,
-      detectedField.ariaLabel,
-      detectedField.placeholder,
-      detectedField.name,
-      detectedField.id,
-      detectedField.sectionTitle,
-      detectedField.nearbyHeading,
-      detectedField.surroundingText,
-    ].join(" ")
-  );
-  return /\b(permanent|residential|home|shipping|delivery|ship to|billing|invoice|payment|line 1|line1|address1|address 1)\b/.test(
-    combined
-  );
+export function isSensitiveField(detectedField) {
+  if (!detectedField) return false;
+  const fieldType = String(detectedField.type || "").toLowerCase();
+  if (["password", "otp", "captcha", "submit", "button", "image", "reset", "hidden", "file"].includes(fieldType)) {
+    return true;
+  }
+  const ac = String(detectedField.autocomplete || "").trim().toLowerCase();
+  if (SENSITIVE_AUTOCOMPLETE.has(ac)) return true;
+
+  const combined = [
+    detectedField.label,
+    detectedField.name,
+    detectedField.id,
+    detectedField.placeholder,
+    detectedField.ariaLabel,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  return SENSITIVE_PATTERNS.some((p) => combined.includes(p)) || /\btoken\b/.test(combined);
+}
+
+function inferValueType(key, val) {
+  const k = String(key || "").toLowerCase();
+  if (Array.isArray(val)) return "array";
+  if (/email/.test(k)) return "email";
+  if (/phone|mobile/.test(k)) return "phone";
+  if (/url|website|link/.test(k)) return "url";
+  if (/date|dob|birth/.test(k)) return "date";
+  if (/age|year|cgpa|percentage|ctc|experience|backlog|postal|pin/.test(k)) return "number";
+  return "text";
+}
+
+function hasNonEmptyValue(val) {
+  if (val === null || val === undefined) return false;
+  if (Array.isArray(val)) return val.some((item) => hasNonEmptyValue(item));
+  if (typeof val === "object") return Object.values(val).some((v) => hasNonEmptyValue(v));
+  return String(val).trim() !== "";
+}
+
+function humanizeKey(key) {
+  return String(key || "")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_\-.]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /**
- * Find the best profile field match (and detect ambiguity) for a single detected field.
- *
- * @param {object} detectedField
- * @param {object} [options]
- * @param {object} [options.thresholds]
- * @param {object} [options.profile] - optional profile to detect multiple populated competing fields
- * @returns {{ profileKey: string|null, score: number, confidence: string, ambiguous: boolean, requiresConfirmation: boolean, candidates: Array, signals: object, status: string, isConsent: boolean }}
+ * Dynamically extract the schema of available profile fields WITHOUT exposing any values.
+ * Supports nested sections, latest education entry, custom[] fields, and flat shapes.
  */
-export function matchSingleField(detectedField, options = {}) {
-  const thresholds = { ...DEFAULT_CONFIDENCE_THRESHOLDS, ...(options.thresholds || {}) };
+export function extractProfileSchema(profile) {
+  if (!profile || typeof profile !== "object") return [];
 
-  // Skip consent/legal checkboxes from auto-matching/auto-accepting
-  if (isConsentField(detectedField)) {
-    return {
-      profileKey: null,
-      score: 0,
-      confidence: CONFIDENCE.LOW,
-      ambiguous: false,
-      requiresConfirmation: true,
-      candidates: [],
-      signals: { consentBlocked: true },
-      status: "consent_blocked",
-      isConsent: true,
-    };
-  }
+  const schema = [];
+  const seenPaths = new Set();
+  const skipMeta = new Set(["version", "lastModified"]);
 
-  // Skip fields we should never fill
-  const skipTypes = ["password", "otp", "captcha", "submit", "button", "image", "reset", "hidden", "file"];
-  const fieldType = normalize(detectedField.type || "");
-  if (skipTypes.includes(fieldType)) {
-    return {
-      profileKey: null,
-      score: 0,
-      confidence: CONFIDENCE.LOW,
-      ambiguous: false,
-      requiresConfirmation: false,
-      candidates: [],
-      signals: {},
-      status: "skipped",
-      isConsent: false,
-    };
-  }
-
-  const skipAutocomplete = [
-    "current password",
-    "new password",
-    "one time code",
-    "cc number",
-    "cc exp",
-    "cc csc",
-  ];
-  const fieldAutocomplete = normalize(detectedField.autocomplete || "");
-  if (skipAutocomplete.includes(fieldAutocomplete)) {
-    return {
-      profileKey: null,
-      score: 0,
-      confidence: CONFIDENCE.LOW,
-      ambiguous: false,
-      requiresConfirmation: false,
-      candidates: [],
-      signals: {},
-      status: "skipped",
-      isConsent: false,
-    };
-  }
-
-  // Skip payment-related and security fields
-  const skipPatterns = [
-    "cvv", "cvc", "card number", "credit card", "debit card",
-    "otp", "one time", "captcha", "recaptcha", "hcaptcha",
-    "turnstile", "password", "csrf", "verification code", "security code",
-  ];
-  const fieldLabel = normalize(detectedField.label || "");
-  const fieldName = normalize(detectedField.name || "");
-  const fieldPlaceholder = normalize(detectedField.placeholder || "");
-  const combined = `${fieldLabel} ${fieldName} ${fieldPlaceholder}`;
-
-  if (skipPatterns.some((p) => combined.includes(p)) || /\btoken\b/.test(combined)) {
-    return {
-      profileKey: null,
-      score: 0,
-      confidence: CONFIDENCE.LOW,
-      ambiguous: false,
-      requiresConfirmation: false,
-      candidates: [],
-      signals: {},
-      status: "skipped",
-      isConsent: false,
-    };
-  }
-
-  const scoredCandidates = [];
-
-  for (const [profileKey, fieldDef] of Object.entries(FIELD_DICTIONARY)) {
-    const { score, signals } = computeMatchScore(detectedField, profileKey, fieldDef);
-    if (score >= thresholds.MIN_MATCH) {
-      scoredCandidates.push({ profileKey, score, signals });
-    }
-  }
-
-  scoredCandidates.sort((a, b) => b.score - a.score);
-
-  if (scoredCandidates.length === 0) {
-    return {
-      profileKey: null,
-      score: 0,
-      confidence: CONFIDENCE.LOW,
-      ambiguous: true,
-      requiresConfirmation: true,
-      candidates: [],
-      signals: {},
-      status: "unmatched",
-      isConsent: false,
-    };
-  }
-
-  const best = scoredCandidates[0];
-  const runnerUp = scoredCandidates[1] || null;
-
-  let finalScore = best.score;
-  let ambiguous = false;
-
-  // Detect competing candidates close in score
-  if (runnerUp && best.score - runnerUp.score < thresholds.AMBIGUITY_GAP && runnerUp.score >= 0.6) {
-    ambiguous = true;
-    finalScore = Math.min(finalScore, 0.82);
-  }
-
-  // Detect generic "Address" without context when profile has multiple distinct addresses
-  if (
-    GENERIC_ADDRESS_LABELS.has(fieldLabel) &&
-    !hasSpecificAddressCue(detectedField)
-  ) {
-    const hasDistinctAddresses =
-      options.profile &&
-      [
-        resolveProfileValue(options.profile, "permanentAddress"),
-        resolveProfileValue(options.profile, "shippingAddress"),
-        resolveProfileValue(options.profile, "billingAddress"),
-      ].filter(Boolean).length >= 2;
-
-    if (hasDistinctAddresses || best.profileKey === "addressLine1") {
-      ambiguous = true;
-      finalScore = Math.min(finalScore, 0.80);
-    }
-  }
-
-  const confidence = categorizeConfidence(finalScore, thresholds);
-  const requiresConfirmation = confidence !== CONFIDENCE.HIGH || ambiguous;
-
-  return {
-    profileKey: best.profileKey,
-    score: finalScore,
-    confidence,
-    ambiguous,
-    requiresConfirmation,
-    candidates: scoredCandidates.slice(0, 3).map((c) => ({
-      profileKey: c.profileKey,
-      score: Math.round(c.score * 100),
-    })),
-    signals: best.signals,
-    status: ambiguous ? "ambiguous" : "matched",
-    isConsent: false,
+  const pushEntry = (path, key, category, label, val, extra = {}) => {
+    if (!path || seenPaths.has(path)) return;
+    seenPaths.add(path);
+    schema.push({
+      path,
+      key,
+      category,
+      label: label || humanizeKey(key),
+      valueType: inferValueType(key, val),
+      hasValue: hasNonEmptyValue(val),
+      ...extra,
+    });
   };
-}
 
-/**
- * Validate and apply a Groq contextual mapping over a locally inspected field,
- * enforcing hard data-type compatibility and dictionary constraints.
- *
- * @param {object} fieldWithLocalMatch
- * @param {object} aiMapping - { profileField, confidence, reason, status }
- * @param {object} profile
- * @param {object} [thresholds]
- */
-export function applyValidatedAiMapping(
-  fieldWithLocalMatch,
-  aiMapping,
-  profile,
-  thresholds = DEFAULT_CONFIDENCE_THRESHOLDS
-) {
-  if (!aiMapping || !aiMapping.profileField || !FIELD_DICTIONARY[aiMapping.profileField]) {
-    return fieldWithLocalMatch;
+  for (const [topKey, topVal] of Object.entries(profile)) {
+    if (skipMeta.has(topKey)) continue;
+
+    // Handle array of education records using latest entry schema
+    if (topKey === "education" && Array.isArray(topVal)) {
+      const latest = topVal[topVal.length - 1];
+      if (latest && typeof latest === "object") {
+        for (const [ek, ev] of Object.entries(latest)) {
+          if (ek === "id" || ek === "isCurrent") continue;
+          pushEntry(`education.${ek}`, ek, "education", humanizeKey(ek), ev);
+        }
+      }
+      continue;
+    }
+
+    // Handle user-defined custom fields [{ key/label, value }]
+    if (topKey === "custom" && Array.isArray(topVal)) {
+      for (const item of topVal) {
+        if (item && typeof item === "object") {
+          const cKey = String(item.key || item.label || "").trim();
+          if (cKey) {
+            pushEntry(`custom.${cKey}`, cKey, "custom", item.label || humanizeKey(cKey), item.value);
+          }
+        }
+      }
+      continue;
+    }
+
+    // Handle nested profile sections (basic, contact, address, professional, school10th, school12th, family, online, etc.)
+    if (topVal && typeof topVal === "object" && !Array.isArray(topVal)) {
+      for (const [subKey, subVal] of Object.entries(topVal)) {
+        if (subVal && typeof subVal === "object" && !Array.isArray(subVal)) {
+          for (const [deepKey, deepVal] of Object.entries(subVal)) {
+            pushEntry(`${topKey}.${subKey}.${deepKey}`, deepKey, topKey, humanizeKey(deepKey), deepVal);
+          }
+        } else {
+          pushEntry(`${topKey}.${subKey}`, subKey, topKey, humanizeKey(subKey), subVal);
+        }
+      }
+      continue;
+    }
+
+    // Flat top-level keys (test profiles or direct attributes)
+    pushEntry(topKey, topKey, "profile", humanizeKey(topKey), topVal);
   }
 
-  const fieldDef = FIELD_DICTIONARY[aiMapping.profileField];
-  const compat = checkDataTypeCompatibility(
-    fieldWithLocalMatch,
-    aiMapping.profileField,
-    fieldDef
-  );
-
-  // Hard validation rules CANNOT be overridden by Groq
-  if (!compat.compatible) {
-    return fieldWithLocalMatch;
+  // Advertise computed age from dateOfBirth if DOB exists
+  const dobPath = profile.basic?.dateOfBirth ? "basic.dateOfBirth" : profile.dateOfBirth ? "dateOfBirth" : null;
+  if (dobPath && !seenPaths.has("derived.age") && !seenPaths.has("age") && !seenPaths.has("basic.age")) {
+    pushEntry("derived.age", "age", "derived", "Age calculated from Date of Birth", "derived", {
+      valueType: "number",
+      hasValue: true,
+      computedFrom: dobPath,
+    });
   }
 
-  const numericConfidence = Math.max(0, Math.min(1, Number(aiMapping.confidence) || 0));
-  const value = resolveProfileValue(profile, aiMapping.profileField);
-  const confidence = categorizeConfidence(numericConfidence, thresholds);
-
-  return {
-    ...fieldWithLocalMatch,
-    match: {
-      ...fieldWithLocalMatch.match,
-      profileKey: aiMapping.profileField,
-      value: value ?? "",
-      score: Math.round(numericConfidence * 100),
-      confidence,
-      ambiguous: aiMapping.status === "ambiguous" || confidence !== CONFIDENCE.HIGH,
-      requiresConfirmation: confidence !== CONFIDENCE.HIGH || aiMapping.status === "ambiguous",
-      status: aiMapping.status || "matched",
-      source: "groq",
-      reason: aiMapping.reason || "",
-      ...(aiMapping.optionAliases ? { optionAliases: aiMapping.optionAliases } : {}),
-    },
-  };
+  return schema;
 }
 
-/**
- * Match all detected fields against the profile locally.
- *
- * @param {Array} detectedFields - from DOM inspector
- * @param {object} profile - decrypted profile object
- * @param {object} [thresholds]
- * @returns {Array} matches with suggested values, confidence, and ambiguity flags
- */
-export function matchFields(detectedFields, profile, thresholds = DEFAULT_CONFIDENCE_THRESHOLDS) {
-  const results = detectedFields.map((field) => {
-    const match = matchSingleField(field, { thresholds, profile });
-    const value = match.profileKey ? resolveProfileValue(profile, match.profileKey) : null;
-
-    return {
-      ...field,
-      match: {
-        profileKey: match.profileKey,
-        value: value ?? "",
-        score: Math.round(match.score * 100),
-        confidence: match.confidence,
-        ambiguous: match.ambiguous,
-        requiresConfirmation: match.requiresConfirmation,
-        candidates: match.candidates,
-        signals: match.signals,
-        status: match.status,
-        isConsent: match.isConsent,
-        source: "local",
-      },
-    };
-  });
-
-  const matchedCount = results.filter((r) => r.match.profileKey && r.match.value !== "").length;
-  const ambiguousCount = results.filter((r) => r.match.ambiguous).length;
-  console.log(
-    `[matcher] Evaluated ${detectedFields.length} fields, matched=${matchedCount}, ambiguous=${ambiguousCount}`
-  );
-  return results;
-}
-
-/**
- * Calculate integer age from a date of birth string relative to referenceDate (defaults to today).
- * Supports YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY, and ISO strings.
- *
- * @param {string} dobString
- * @param {Date} [referenceDate]
- * @returns {string|null}
- */
 export function calculateAgeFromDob(dobString, referenceDate = new Date()) {
   const raw = String(dobString || "").trim();
   if (!raw) return null;
 
   let year;
-  let month; // 1-12
+  let month;
   let day;
+  const iso = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  const dmy = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
 
-  const isoMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-  const dmyMatch = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
-
-  if (isoMatch) {
-    year = Number(isoMatch[1]);
-    month = Number(isoMatch[2]);
-    day = Number(isoMatch[3]);
-  } else if (dmyMatch) {
-    const p1 = Number(dmyMatch[1]);
-    const p2 = Number(dmyMatch[2]);
-    year = Number(dmyMatch[3]);
-    // If first part > 12 it is definitely DD/MM/YYYY; default DD/MM/YYYY for Indian/standard dates
+  if (iso) {
+    year = Number(iso[1]);
+    month = Number(iso[2]);
+    day = Number(iso[3]);
+  } else if (dmy) {
+    const p1 = Number(dmy[1]);
+    const p2 = Number(dmy[2]);
+    year = Number(dmy[3]);
     if (p2 > 12 && p1 <= 12) {
       month = p1;
       day = p2;
@@ -364,150 +250,288 @@ export function calculateAgeFromDob(dobString, referenceDate = new Date()) {
 
   if (!year || month < 1 || month > 12 || day < 1 || day > 31) return null;
 
-  const refYear = referenceDate.getFullYear();
-  const refMonth = referenceDate.getMonth() + 1;
-  const refDay = referenceDate.getDate();
-
-  let age = refYear - year;
-  if (refMonth < month || (refMonth === month && refDay < day)) {
+  let age = referenceDate.getFullYear() - year;
+  if (
+    referenceDate.getMonth() + 1 < month ||
+    (referenceDate.getMonth() + 1 === month && referenceDate.getDate() < day)
+  ) {
     age -= 1;
   }
+  return age >= 0 && age <= 130 ? String(age) : null;
+}
 
-  if (age < 0 || age > 130) return null;
-  return String(age);
+function formatLeafValue(val) {
+  if (val === null || val === undefined) return null;
+  if (Array.isArray(val)) {
+    const items = val
+      .map((item) => (item && typeof item === "object" ? item.label || item.value || "" : String(item ?? "").trim()))
+      .filter(Boolean);
+    return items.length ? items.join(", ") : null;
+  }
+  if (typeof val === "object") {
+    return val.label || val.value || val.name || null;
+  }
+  const str = String(val).trim();
+  return str !== "" ? str : null;
 }
 
 /**
- * Resolve a profile field key to its value from the profile object.
- * Handles both nested AutFill profile schema, flat key-value profiles, and derived fields (age, fullName).
- *
- * @param {object} profile
- * @param {string} profileKey
- * @returns {string|null}
+ * Dynamically resolve either a dotted schema path (e.g. "basic.firstName", "education.cgpa", "custom.myKey")
+ * or a leaf key (e.g. "firstName", "email") against the local decrypted profile.
  */
-export function resolveProfileValue(profile, profileKey) {
-  if (!profile || !profileKey) return null;
+export function resolveProfileValue(profile, pathOrKey) {
+  if (!profile || !pathOrKey) return null;
 
-  if (profileKey === "age") {
-    if (profile.age !== undefined && profile.age !== null && String(profile.age).trim() !== "") {
-      return String(profile.age).trim();
+  if (pathOrKey === "derived.age" || pathOrKey === "age") {
+    const explicit = profile.age ?? profile.basic?.age;
+    if (explicit !== undefined && explicit !== null && String(explicit).trim() !== "") {
+      return String(explicit).trim();
     }
-    if (profile.basic?.age !== undefined && profile.basic?.age !== null && String(profile.basic.age).trim() !== "") {
-      return String(profile.basic.age).trim();
+    return calculateAgeFromDob(profile.basic?.dateOfBirth || profile.dateOfBirth);
+  }
+
+  if (String(pathOrKey).startsWith("custom.")) {
+    const customName = pathOrKey.slice("custom.".length);
+    const hit = Array.isArray(profile.custom)
+      ? profile.custom.find((c) => c && (c.key === customName || c.label === customName))
+      : null;
+    return hit ? formatLeafValue(hit.value) : null;
+  }
+
+  if (String(pathOrKey).startsWith("education.") && Array.isArray(profile.education) && profile.education.length > 0) {
+    const eduKey = pathOrKey.slice("education.".length);
+    const latest = profile.education[profile.education.length - 1];
+    return formatLeafValue(latest?.[eduKey]);
+  }
+
+  // Exact dotted path walk (e.g. basic.firstName, school10th.board)
+  if (String(pathOrKey).includes(".")) {
+    const parts = String(pathOrKey).split(".");
+    let cur = profile;
+    for (const part of parts) {
+      if (!cur || typeof cur !== "object" || !(part in cur)) {
+        cur = undefined;
+        break;
+      }
+      cur = cur[part];
     }
-    const dob = profile.basic?.dateOfBirth || profile.dateOfBirth;
-    return calculateAgeFromDob(dob);
+    const formatted = formatLeafValue(cur);
+    if (formatted !== null) return formatted;
   }
 
-  // Support flat test/custom profile shapes cleanly
-  if (profileKey === "primaryEmail" && (profile.contact?.primaryEmail || profile.email)) {
-    return profile.contact?.primaryEmail || profile.email;
-  }
-  if (profileKey === "primaryPhone" && (profile.contact?.primaryPhone || profile.phone)) {
-    return profile.contact?.primaryPhone || profile.phone;
-  }
-  if (
-    Object.prototype.hasOwnProperty.call(profile, profileKey) &&
-    profile[profileKey] !== null &&
-    profile[profileKey] !== undefined &&
-    typeof profile[profileKey] !== "object"
-  ) {
-    return String(profile[profileKey]) || null;
+  // Flat top-level match
+  if (Object.prototype.hasOwnProperty.call(profile, pathOrKey) && typeof profile[pathOrKey] !== "object") {
+    return formatLeafValue(profile[pathOrKey]);
   }
 
-  if (profileKey === "fullName") {
-    const direct = profile.basic?.fullName;
-    if (direct) return direct;
-    const merged = [profile.basic?.firstName, profile.basic?.middleName, profile.basic?.lastName]
-      .map((s) => (s || "").trim())
-      .filter(Boolean)
-      .join(" ");
-    return merged || null;
-  }
-
-  if (profileKey === "permanentAddress") {
-    if (profile.address?.permanentAddress) return profile.address.permanentAddress;
-    if (profile.address?.fullAddress) return profile.address.fullAddress;
-    if (profile.address?.addressLine1) return profile.address.addressLine1;
-  }
-
-  if (profileKey === "shippingAddress") {
-    return profile.address?.shippingAddress || null;
-  }
-
-  if (profileKey === "billingAddress") {
-    return profile.address?.billingAddress || null;
-  }
-
-  if (profileKey === "addressLine1") {
-    if (profile.address?.fullAddress) return profile.address.fullAddress;
-    if (profile.address?.addressLine1) return profile.address.addressLine1;
-    if (profile.address?.permanentAddress) return profile.address.permanentAddress;
-    const merged = [
-      profile.address?.houseNo,
-      profile.address?.street,
-      profile.address?.landmark,
-      profile.address?.city,
-      profile.address?.district,
-      profile.address?.state,
-      profile.address?.postalCode,
-      profile.address?.country,
-    ]
-      .map((s) => (s || "").trim())
-      .filter(Boolean)
-      .join(", ");
-    return merged || null;
-  }
-
-  const sections = ["basic", "contact", "address", "professional", "family", "online"];
-
-  for (const section of sections) {
-    if (profile[section] && profileKey in profile[section]) {
-      const value = profile[section][profileKey];
-      if (Array.isArray(value)) return value.join(", ");
-      return value || null;
+  // Search nested object sections by leaf key
+  for (const [k, v] of Object.entries(profile)) {
+    if (k === "version" || k === "lastModified" || k === "education" || k === "custom") continue;
+    if (v && typeof v === "object" && !Array.isArray(v) && pathOrKey in v) {
+      const hit = formatLeafValue(v[pathOrKey]);
+      if (hit !== null) return hit;
     }
   }
 
-  // 10th & 12th schooling keys
-  const school10thMap = {
-    school10thName: profile.school10th?.schoolName,
-    school10thBoard: profile.school10th?.board,
-    school10thPassingYear: profile.school10th?.passingYear,
-    school10thPercentage: profile.school10th?.percentage || profile.school10th?.cgpa,
-  };
-  if (profileKey in school10thMap) {
-    return school10thMap[profileKey] || null;
-  }
-
-  const school12thMap = {
-    school12thName: profile.school12th?.schoolName,
-    school12thBoard: profile.school12th?.board,
-    school12thStream: profile.school12th?.stream,
-    school12thPassingYear: profile.school12th?.passingYear,
-    school12thPercentage: profile.school12th?.percentage || profile.school12th?.cgpa,
-  };
-  if (profileKey in school12thMap) {
-    return school12thMap[profileKey] || null;
-  }
-
-  // Education — use most recent entry
-  if (profile.education?.length && profileKey in FIELD_DICTIONARY) {
-    const eduKeys = [
-      "institution",
-      "degree",
-      "department",
-      "specialization",
-      "startYear",
-      "graduationYear",
-      "cgpa",
-      "percentage",
-    ];
-    if (eduKeys.includes(profileKey)) {
-      const latest = profile.education[profile.education.length - 1];
-      return latest?.[profileKey] || null;
+  // Search latest education by leaf key
+  if (Array.isArray(profile.education) && profile.education.length > 0) {
+    const latest = profile.education[profile.education.length - 1];
+    if (latest && pathOrKey in latest) {
+      return formatLeafValue(latest[pathOrKey]);
     }
+  }
+
+  // Search custom array by key/label
+  if (Array.isArray(profile.custom)) {
+    const hit = profile.custom.find((c) => c && (c.key === pathOrKey || c.label === pathOrKey));
+    if (hit) return formatLeafValue(hit.value);
   }
 
   return null;
+}
+
+export function formatValueForControl(rawValue, detectedField) {
+  if (rawValue === null || rawValue === undefined) return rawValue;
+  const htmlType = String(detectedField?.type || "").toLowerCase();
+  const inputMode = String(detectedField?.inputMode || "").toLowerCase();
+  const str = String(rawValue).trim();
+  if (!str) return str;
+
+  if (htmlType === "number" || inputMode === "numeric" || inputMode === "decimal") {
+    const cleaned = str.replace(/,/g, "");
+    const numMatch = cleaned.match(/-?\d+(?:\.\d+)?/);
+    if (numMatch) return numMatch[0];
+  }
+  return rawValue;
+}
+
+/**
+ * Safely resolve Groq's mapping operation locally using decrypted profile data.
+ */
+export function resolveOperationValue(profile, mapping, detectedField = null) {
+  if (!profile || !mapping) return null;
+
+  const operation = SUPPORTED_OPERATIONS.has(mapping.operation) ? mapping.operation : "direct";
+  const fieldPaths = Array.isArray(mapping.profileFields) && mapping.profileFields.length > 0
+    ? mapping.profileFields
+    : mapping.profileField
+    ? [mapping.profileField]
+    : [];
+
+  let resolved = null;
+
+  if (operation === "age_from_dob") {
+    const dob = fieldPaths[0] ? resolveProfileValue(profile, fieldPaths[0]) : profile.basic?.dateOfBirth || profile.dateOfBirth;
+    resolved = calculateAgeFromDob(dob);
+  } else if (operation === "concatenate") {
+    const sep = ALLOWED_SEPARATORS.has(mapping.separator) ? mapping.separator : " ";
+    const parts = fieldPaths.map((p) => resolveProfileValue(profile, p)).filter((v) => v && String(v).trim() !== "");
+    resolved = parts.length > 0 ? parts.join(sep) : null;
+  } else if (fieldPaths.length > 0) {
+    resolved = resolveProfileValue(profile, fieldPaths[0]);
+  }
+
+  return resolved !== null ? formatValueForControl(resolved, detectedField) : null;
+}
+
+/**
+ * Normalize Groq response items onto detected DOM fields, validating field IDs,
+ * schema membership, operation allowlists, and security/consent policies.
+ */
+export function applyGroqMappings(detectedFields, aiMappings, profile, validSchemaKeys = null) {
+  const schemaSet =
+    validSchemaKeys ||
+    new Set(
+      extractProfileSchema(profile).flatMap((s) => [s.path, s.key])
+    );
+
+  const aiById = new Map((Array.isArray(aiMappings) ? aiMappings : []).map((m) => [m.websiteFieldId, m]));
+
+  return detectedFields.map((field) => {
+    if (isConsentField(field)) {
+      return {
+        ...field,
+        match: {
+          profileFields: [],
+          profileKey: null,
+          operation: null,
+          value: "",
+          score: 0,
+          confidence: CONFIDENCE.LOW,
+          ambiguous: false,
+          requiresConfirmation: true,
+          status: "consent_blocked",
+          isConsent: true,
+          source: "policy",
+          reason: "Consent and legal agreements require explicit manual approval.",
+        },
+      };
+    }
+
+    if (isSensitiveField(field)) {
+      return {
+        ...field,
+        match: {
+          profileFields: [],
+          profileKey: null,
+          operation: null,
+          value: "",
+          score: 0,
+          confidence: CONFIDENCE.LOW,
+          ambiguous: false,
+          requiresConfirmation: true,
+          status: "skipped",
+          isConsent: false,
+          source: "policy",
+          reason: "Sensitive credential/OTP/payment field is never autofilled.",
+        },
+      };
+    }
+
+    const wid = field.websiteFieldId || `field_${field.index}`;
+    const ai = aiById.get(wid);
+    if (!ai) {
+      return {
+        ...field,
+        match: {
+          profileFields: [],
+          profileKey: null,
+          operation: "direct",
+          value: "",
+          score: 0,
+          confidence: CONFIDENCE.LOW,
+          ambiguous: true,
+          requiresConfirmation: true,
+          status: "unmatched",
+          isConsent: false,
+          source: "groq",
+          reason: "No mapping returned by Groq.",
+        },
+      };
+    }
+
+    const rawFields = Array.isArray(ai.profileFields)
+      ? ai.profileFields
+      : ai.profileField
+      ? [ai.profileField]
+      : [];
+    const validatedFields = rawFields.filter((k) => typeof k === "string" && schemaSet.has(k));
+    const operation = SUPPORTED_OPERATIONS.has(ai.operation) ? ai.operation : "direct";
+
+    if (validatedFields.length === 0) {
+      return {
+        ...field,
+        match: {
+          profileFields: [],
+          profileKey: null,
+          operation,
+          value: "",
+          score: 0,
+          confidence: CONFIDENCE.LOW,
+          ambiguous: true,
+          requiresConfirmation: true,
+          status: "unmatched",
+          isConsent: false,
+          source: "groq",
+          reason: ai.reason || "No matching profile field determined.",
+        },
+      };
+    }
+
+    const resolvedVal = resolveOperationValue(
+      profile,
+      { profileFields: validatedFields, operation, separator: ai.separator },
+      field
+    );
+
+    const rawConf = Number(ai.confidence);
+    const normConf = Number.isFinite(rawConf)
+      ? rawConf > 1 && rawConf <= 100
+        ? rawConf / 100
+        : Math.max(0, Math.min(1, rawConf))
+      : 0;
+    const confidence = categorizeConfidence(normConf);
+    const ambiguous = ai.status === "ambiguous" || confidence !== CONFIDENCE.HIGH;
+
+    return {
+      ...field,
+      match: {
+        profileFields: validatedFields,
+        profileKey: validatedFields.join(" + "),
+        primaryPath: validatedFields[0],
+        operation,
+        separator: ALLOWED_SEPARATORS.has(ai.separator) ? ai.separator : " ",
+        value: resolvedVal ?? "",
+        score: Math.round(normConf * 100),
+        confidence,
+        ambiguous,
+        requiresConfirmation: ambiguous || !resolvedVal,
+        status: !resolvedVal ? "missing_value" : ai.status || (ambiguous ? "ambiguous" : "matched"),
+        isConsent: false,
+        source: "groq",
+        reason: ai.reason || "",
+        ...(ai.optionAliases ? { optionAliases: ai.optionAliases } : {}),
+      },
+    };
+  });
 }

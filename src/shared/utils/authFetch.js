@@ -31,14 +31,22 @@ export async function refreshAccessTokenSingleFlight() {
       const { refreshToken } = await getStoredTokens();
       if (!refreshToken) return null;
 
-      const res = await fetch(API_ENDPOINTS.AUTH.REFRESH, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken }),
-      });
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
+      let res;
+      try {
+        res = await fetch(API_ENDPOINTS.AUTH.REFRESH, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refreshToken }),
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
 
       if (!res.ok) {
-        console.warn(`[authFetch] Refresh failed status=${res.status}`);
+        console.log(`[authFetch] Refresh failed status=${res.status}`);
         if (res.status === 401 && typeof chrome !== "undefined" && chrome.storage) {
           await chrome.storage.session?.remove(["accessToken"]).catch(() => {});
           await chrome.storage.local?.remove(["refreshToken"]).catch(() => {});
@@ -60,7 +68,7 @@ export async function refreshAccessTokenSingleFlight() {
       console.log("[authFetch] Token refreshed successfully");
       return newAccessToken;
     } catch (err) {
-      console.error("[authFetch] Refresh error:", err?.message || err);
+      console.log("[authFetch] Refresh unavailable:", err?.message || err);
       return null;
     } finally {
       refreshInFlight = null;
@@ -94,10 +102,10 @@ export async function authorizedFetch(url, options = {}, tokenOverride = null) {
     return res;
   }
 
-  console.warn(`[authFetch] 401 on ${options.method || "GET"} ${url}; attempting token refresh`);
+  console.log(`[authFetch] 401 on ${options.method || "GET"} ${url}; attempting token refresh`);
   const freshToken = await refreshAccessTokenSingleFlight();
   if (!freshToken) {
-    console.warn("[authFetch] Token refresh unavailable; returning 401");
+    console.log("[authFetch] Token refresh unavailable; returning 401");
     return res;
   }
 

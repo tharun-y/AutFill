@@ -13,6 +13,7 @@ export function createEmptyProfile() {
       middleName: "",
       lastName: "",
       fullName: "",
+      username: "",
       dateOfBirth: "",
       gender: "",
       nationality: "",
@@ -41,6 +42,7 @@ export function createEmptyProfile() {
       country: "",
       postalCode: "",
       fullAddress: "",
+      deliveryInstructions: "",
     },
 
     education: [],
@@ -67,7 +69,17 @@ export function createEmptyProfile() {
       company: "",
       employmentType: "",
       workExperience: "",
+      relevantExperience: "",
+      currentCtc: "",
+      expectedCtc: "",
+      noticePeriod: "",
+      preferredWorkLocations: [],
+      workModePreference: "",
+      willingToRelocate: "",
+      workAuthorization: "",
+      languagesKnown: [],
       skills: [],
+      summary: "",
     },
 
     family: {
@@ -80,6 +92,13 @@ export function createEmptyProfile() {
       githubUrl: "",
       portfolioUrl: "",
       website: "",
+      leetcodeUrl: "",
+      hackerrankUrl: "",
+      codechefUrl: "",
+      codeforcesUrl: "",
+      kaggleUrl: "",
+      stackoverflowUrl: "",
+      resumeUrl: "",
     },
 
     custom: [],
@@ -97,6 +116,8 @@ export function createEmptyEducation() {
     graduationYear: "",
     cgpa: "",
     percentage: "",
+    rollNumber: "",
+    activeBacklogs: "",
     isCurrent: false,
   };
 }

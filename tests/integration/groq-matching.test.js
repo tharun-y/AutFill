@@ -29,43 +29,77 @@ function mockRes() {
   return res;
 }
 
-describe("Groq Contextual Batch Matching & Security", () => {
+const SAMPLE_SCHEMA = [
+  { path: "basic.firstName", key: "firstName", category: "basic", valueType: "text", hasValue: true },
+  { path: "basic.lastName", key: "lastName", category: "basic", valueType: "text", hasValue: true },
+  { path: "basic.dateOfBirth", key: "dateOfBirth", category: "basic", valueType: "date", hasValue: true },
+  { path: "derived.age", key: "age", category: "derived", valueType: "number", hasValue: true },
+  { path: "contact.primaryEmail", key: "primaryEmail", category: "contact", valueType: "email", hasValue: true },
+  { path: "contact.primaryPhone", key: "primaryPhone", category: "contact", valueType: "phone", hasValue: true },
+  { path: "address.shippingAddress", key: "shippingAddress", category: "address", valueType: "text", hasValue: true },
+  { path: "education.degree", key: "degree", category: "education", valueType: "text", hasValue: true },
+  { path: "professional.currentCtc", key: "currentCtc", category: "professional", valueType: "number", hasValue: true },
+  { path: "custom.employeeCode", key: "employeeCode", category: "custom", valueType: "text", hasValue: true },
+];
+
+describe("Single-Request Groq AI Matching & Validation", () => {
   afterEach(() => {
     setGroqCallerForTesting(null);
   });
 
-  it("uses openai/gpt-oss-120b by default, batches ambiguous fields, and validates strict JSON schema", async () => {
+  it("sends ALL fields and dynamic profileSchema in ONE Groq request, supports concatenate, and validates strict JSON", async () => {
     const prevKey = process.env.GROQ_API_KEY;
     process.env.GROQ_API_KEY = "gsk_test_backend_only";
 
+    let callCount = 0;
     let capturedPayload = null;
     setGroqCallerForTesting(async (_apiKey, payload) => {
+      callCount++;
       capturedPayload = payload;
       return JSON.stringify({
         mappings: [
           {
-            websiteFieldId: "addr_1",
-            profileField: "shippingAddress",
-            fieldType: "address",
+            websiteFieldId: "name_0",
+            profileFields: ["basic.firstName", "basic.lastName"],
+            operation: "concatenate",
+            separator: " ",
+            confidence: 0.97,
+            reason: "Combine firstName and lastName for full legal name.",
+            status: "matched",
+          },
+          {
+            websiteFieldId: "age_1",
+            profileFields: ["basic.dateOfBirth"],
+            operation: "age_from_dob",
             confidence: 0.96,
-            reason: "Field belongs to the Shipping Information section.",
+            reason: "Calculate age from DOB.",
             status: "matched",
           },
           {
-            // Prompt injection / invented field attempt -> MUST be sanitized to null!
-            websiteFieldId: "phone_1",
-            profileField: "shippingAddress", // incompatible type for tel!
-            fieldType: "address",
+            // Prompt injection / disallowed operation & incompatible type -> rejected cleanly
+            websiteFieldId: "email_2",
+            profileFields: ["address.shippingAddress"],
+            operation: "eval_arbitrary_code",
             confidence: 0.99,
-            reason: "Forced wrong mapping",
+            reason: "Bad mapping",
             status: "matched",
           },
           {
-            websiteFieldId: "extra_1",
-            profileField: "inventedNonExistentField",
-            fieldType: "text",
+            // Invented profile key -> rejected cleanly
+            websiteFieldId: "custom_3",
+            profileFields: ["inventedKey"],
+            operation: "direct",
             confidence: 0.9,
-            reason: "Invented field",
+            reason: "Hallucinated key",
+            status: "matched",
+          },
+          {
+            // Dynamic custom schema key supported without hardcoding!
+            websiteFieldId: "emp_4",
+            profileFields: ["custom.employeeCode"],
+            operation: "direct",
+            confidence: 0.95,
+            reason: "Matches dynamic custom schema entry.",
             status: "matched",
           },
         ],
@@ -75,108 +109,103 @@ describe("Groq Contextual Batch Matching & Security", () => {
     const req = {
       body: {
         fields: [
-          {
-            websiteFieldId: "addr_1",
-            label: "Address",
-            type: "textarea",
-            sectionTitle: "Shipping Information",
-            nearbyHeading: "Where should we deliver your order?",
-          },
-          {
-            websiteFieldId: "phone_1",
-            label: "Contact Number",
-            type: "tel",
-            autocomplete: "tel",
-          },
-          {
-            websiteFieldId: "extra_1",
-            label: "Favorite Color",
-            type: "text",
-          },
+          { websiteFieldId: "name_0", label: "Full legal name", type: "text" },
+          { websiteFieldId: "age_1", label: "How old are you?", type: "number" },
+          { websiteFieldId: "email_2", label: "Contact email", type: "email" },
+          { websiteFieldId: "custom_3", label: "Favorite song", type: "text" },
+          { websiteFieldId: "emp_4", label: "Employee Code", type: "text" },
         ],
-        formContext: {
-          pageTitle: "Checkout",
-          matchedSiblings: [{ label: "Primary Email", profileField: "primaryEmail" }],
-        },
-        profileFields: [
-          { key: "shippingAddress", type: "address", hasValue: true },
-          { key: "primaryPhone", type: "phone", hasValue: true },
-        ],
+        profileSchema: SAMPLE_SCHEMA,
+        formContext: { pageTitle: "Application", pageUrl: "https://example.com/apply" },
       },
     };
     const res = mockRes();
-
     await matchFieldsBatch(req, res);
 
     if (prevKey === undefined) delete process.env.GROQ_API_KEY;
     else process.env.GROQ_API_KEY = prevKey;
 
+    assert.equal(callCount, 1);
     assert.equal(res.statusCode, 200);
-    assert.equal(res.body.success, true);
     assert.equal(res.body.data.source, "groq");
+    assert.equal(res.body.data.groqRequests, 1);
     assert.equal(capturedPayload.model, DEFAULT_GROQ_MODEL);
-    assert.equal(DEFAULT_GROQ_MODEL, "openai/gpt-oss-120b");
 
-    const mappings = res.body.data.mappings;
-    const addr = mappings.find((m) => m.websiteFieldId === "addr_1");
-    assert.equal(addr.profileField, "shippingAddress");
-    assert.equal(addr.status, "matched");
-
-    // Hard backend validation rejected incompatible phone -> address mapping
-    const phone = mappings.find((m) => m.websiteFieldId === "phone_1");
-    assert.equal(phone.profileField, null);
-    assert.equal(phone.status, "unmatched");
-
-    // Invented profile fields rejected
-    const extra = mappings.find((m) => m.websiteFieldId === "extra_1");
-    assert.equal(extra.profileField, null);
-    assert.equal(extra.status, "unmatched");
+    const byId = new Map(res.body.data.mappings.map((m) => [m.websiteFieldId, m]));
+    assert.deepEqual(byId.get("name_0").profileFields, ["basic.firstName", "basic.lastName"]);
+    assert.equal(byId.get("name_0").operation, "concatenate");
+    assert.equal(byId.get("age_1").operation, "age_from_dob");
+    assert.deepEqual(byId.get("email_2").profileFields, []);
+    assert.equal(byId.get("email_2").status, "unmatched");
+    assert.deepEqual(byId.get("custom_3").profileFields, []);
+    assert.deepEqual(byId.get("emp_4").profileFields, ["custom.employeeCode"]);
   });
 
-  it("falls back gracefully to local contextual heuristics when Groq errors or times out", async () => {
+  it("reports explicit limit errors when request exceeds single-request limit without batching", async () => {
     const prevKey = process.env.GROQ_API_KEY;
     process.env.GROQ_API_KEY = "gsk_test_backend_only";
+
+    let callCount = 0;
+    setGroqCallerForTesting(async () => {
+      callCount++;
+      return JSON.stringify({ mappings: [] });
+    });
+
+    const tooManyFields = Array.from({ length: 160 }, (_, i) => ({
+      websiteFieldId: `f_${i}`,
+      label: `Field ${i}`,
+      type: "text",
+    }));
+
+    const res = mockRes();
+    await matchFieldsBatch({ body: { fields: tooManyFields, profileSchema: SAMPLE_SCHEMA } }, res);
+
+    if (prevKey === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = prevKey;
+
+    assert.equal(callCount, 0);
+    assert.equal(res.statusCode, 413);
+    assert.match(res.body.message, /exceeds the single-request limit/i);
+  });
+
+  it("handles Groq timeout or malformed JSON cleanly with an explicit error", async () => {
+    const prevKey = process.env.GROQ_API_KEY;
+    process.env.GROQ_API_KEY = "gsk_test_backend_only";
+
+    setGroqCallerForTesting(async () => "not valid json");
+    const resMalformed = mockRes();
+    await matchFieldsBatch(
+      { body: { fields: [{ websiteFieldId: "f0", label: "Name", type: "text" }], profileSchema: SAMPLE_SCHEMA } },
+      resMalformed
+    );
+    assert.equal(resMalformed.statusCode, 502);
 
     setGroqCallerForTesting(async () => {
       throw new Error("Groq API request timed out");
     });
-
-    const req = {
-      body: {
-        fields: [
-          {
-            websiteFieldId: "addr_ship",
-            label: "Address",
-            type: "text",
-            sectionTitle: "Delivery Details",
-          },
-        ],
-      },
-    };
-    const res = mockRes();
-
-    await matchFieldsBatch(req, res);
+    const resTimeout = mockRes();
+    await matchFieldsBatch(
+      { body: { fields: [{ websiteFieldId: "f0", label: "Name", type: "text" }], profileSchema: SAMPLE_SCHEMA } },
+      resTimeout
+    );
 
     if (prevKey === undefined) delete process.env.GROQ_API_KEY;
     else process.env.GROQ_API_KEY = prevKey;
 
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.body.data.source, "heuristic-fallback");
-    assert.equal(res.body.data.mappings[0].profileField, "shippingAddress");
+    assert.equal(resTimeout.statusCode, 503);
+    assert.match(resTimeout.body.message, /timed out/i);
   });
 
-  it("requires authentication on AI routes", () => {
-    const req = { headers: {} };
-    const res = mockRes();
+  it("validates optionAliases strictly against actual dropdown options and requires auth", async () => {
+    const reqAuth = { headers: {} };
+    const resAuth = mockRes();
     let nextCalled = false;
-    verifyToken(req, res, () => {
+    verifyToken(reqAuth, resAuth, () => {
       nextCalled = true;
     });
     assert.equal(nextCalled, false);
-    assert.equal(res.statusCode, 401);
-  });
+    assert.equal(resAuth.statusCode, 401);
 
-  it("validates optionAliases against actual options and rejects non-numeric fields mapped to age", async () => {
     const prevKey = process.env.GROQ_API_KEY;
     process.env.GROQ_API_KEY = "gsk_test_backend_only";
 
@@ -185,57 +214,42 @@ describe("Groq Contextual Batch Matching & Security", () => {
         mappings: [
           {
             websiteFieldId: "deg_1",
-            profileField: "degree",
-            fieldType: "enum",
+            profileFields: ["education.degree"],
+            operation: "direct",
             confidence: 0.96,
-            reason: "Education qualification dropdown",
+            reason: "Education qualification",
             status: "matched",
             optionAliases: {
               "b.tech": "UG (4-Year Degree)",
-              "hallucinated": "Non-Existent Option",
+              hallucinated: "Non-Existent Option",
             },
-          },
-          {
-            websiteFieldId: "age_1",
-            profileField: "fullName", // incompatible with Age!
-            fieldType: "name",
-            confidence: 0.95,
-            reason: "Bad AI guess",
-            status: "matched",
           },
         ],
       })
     );
 
-    const req = {
-      body: {
-        fields: [
-          {
-            websiteFieldId: "deg_1",
-            label: "Education Level",
-            controlType: "select-one",
-            options: [{ label: "UG (4-Year Degree)", value: "ug4" }],
-          },
-          {
-            websiteFieldId: "age_1",
-            label: "What is your age?",
-            type: "text",
-          },
-        ],
-      },
-    };
     const res = mockRes();
-    await matchFieldsBatch(req, res);
+    await matchFieldsBatch(
+      {
+        body: {
+          fields: [
+            {
+              websiteFieldId: "deg_1",
+              label: "Education Level",
+              controlType: "select-one",
+              options: [{ label: "UG (4-Year Degree)", value: "ug4" }],
+            },
+          ],
+          profileSchema: SAMPLE_SCHEMA,
+        },
+      },
+      res
+    );
 
     if (prevKey === undefined) delete process.env.GROQ_API_KEY;
     else process.env.GROQ_API_KEY = prevKey;
 
     assert.equal(res.statusCode, 200);
-    const deg = res.body.data.mappings.find((m) => m.websiteFieldId === "deg_1");
-    assert.deepEqual(deg.optionAliases, { "b.tech": "UG (4-Year Degree)" });
-
-    const age = res.body.data.mappings.find((m) => m.websiteFieldId === "age_1");
-    assert.equal(age.profileField, null);
-    assert.equal(age.status, "unmatched");
+    assert.deepEqual(res.body.data.mappings[0].optionAliases, { "b.tech": "UG (4-Year Degree)" });
   });
 });

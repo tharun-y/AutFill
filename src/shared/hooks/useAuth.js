@@ -23,13 +23,13 @@ async function postJson(url, body, fallbackError) {
       body: JSON.stringify(body),
     });
   } catch (err) {
-    console.error(`[useAuth] Network error POST ${url}:`, err?.message || err);
-    throw new Error("Unable to reach the AutFill server. Please ensure the backend is running.");
+    console.log(`[useAuth] Network unreachable POST ${url}:`, err?.message || err);
+    throw new Error("Unable to reach the AutFill server. Please check your connection and try again.");
   }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    console.warn(`[useAuth] POST ${url} failed status=${res.status}: ${data?.message || fallbackError}`);
+    console.log(`[useAuth] POST ${url} status=${res.status}: ${data?.message || fallbackError}`);
   }
   return { res, data, errorMessage: extractErrorMessage(data, fallbackError) };
 }
@@ -71,13 +71,18 @@ export function useAuth() {
   );
 
   const fetchMe = useCallback(async (token) => {
-    const res = await fetch(`${API_BASE}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    setUser(data.data);
-    return data.data;
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      setUser(data.data);
+      return data.data;
+    } catch (err) {
+      console.log("[useAuth] fetchMe unreachable:", err?.message || err);
+      return null;
+    }
   }, []);
 
   const refreshTokens = useCallback(async () => {
@@ -110,7 +115,7 @@ export function useAuth() {
           console.log(`[useAuth] Session loaded authenticated=${Boolean(loadedUser)} hasVaultSecret=${Boolean(secret)}`);
         }
       } catch (err) {
-        console.warn("[useAuth] loadSession failed:", err?.message || err);
+        console.log("[useAuth] loadSession skipped:", err?.message || err);
       } finally {
         setLoading(false);
       }

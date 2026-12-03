@@ -100,6 +100,121 @@ export const INDIAN_COLLEGES = [
   "Graphic Era University, Dehradun",
   "CUSAT, Kochi",
   "CET Trivandrum",
+  "Amrita Vishwa Vidyapeetham, Mysuru",
+  "IIT Ropar",
+  "IIT Patna",
+  "IIT Bhubaneswar",
+  "IIT Gandhinagar",
+  "IIT Jodhpur",
+  "IIT Mandi",
+  "IIT (ISM) Dhanbad",
+  "IIT Tirupati",
+  "IIT Palakkad",
+  "IIT Bhilai",
+  "IIT Goa",
+  "IIT Jammu",
+  "IIT Dharwad",
+  "NIT Andhra Pradesh",
+  "NIT Durgapur",
+  "NIT Hamirpur",
+  "NIT Jalandhar",
+  "NIT Jamshedpur",
+  "NIT Patna",
+  "NIT Raipur",
+  "NIT Silchar",
+  "NIT Srinagar",
+  "NIT Agartala",
+  "NIT Goa",
+  "NIT Puducherry",
+  "NIT Delhi",
+  "IIIT Sri City",
+  "IIITDM Kancheepuram",
+  "IIITDM Kurnool",
+  "IIITM Gwalior",
+  "IIITDM Jabalpur",
+  "IIIT Lucknow",
+  "IIIT Pune",
+  "RGUKT Nuzvid",
+  "RGUKT RK Valley",
+  "RGUKT Basar",
+  "JNTU Kakinada",
+  "JNTU Anantapur",
+  "Sri Venkateswara University, Tirupati",
+  "Acharya Nagarjuna University, Guntur",
+  "SRM University AP, Amaravati",
+  "Vignan's University, Guntur",
+  "RVR & JC College of Engineering, Guntur",
+  "VR Siddhartha Engineering College, Vijayawada",
+  "Prasad V. Potluri Siddhartha Institute of Technology, Vijayawada",
+  "GMR Institute of Technology, Rajam",
+  "Aditya University, Surampalem",
+  "MVGR College of Engineering, Vizianagaram",
+  "ANITS, Visakhapatnam",
+  "Gayatri Vidya Parishad College of Engineering, Visakhapatnam",
+  "Mohan Babu University, Tirupati",
+  "Sree Vidyanikethan Engineering College, Tirupati",
+  "G. Pulla Reddy Engineering College, Kurnool",
+  "Narayana Engineering College, Nellore",
+  "QIS College of Engineering and Technology, Ongole",
+  "Gokaraju Rangaraju Institute of Engineering and Technology, Hyderabad",
+  "Sreenidhi Institute of Science and Technology, Hyderabad",
+  "MGIT, Hyderabad",
+  "CVR College of Engineering, Hyderabad",
+  "BVRIT, Narsapur",
+  "Anurag University, Hyderabad",
+  "Institute of Aeronautical Engineering, Hyderabad",
+  "CMR College of Engineering and Technology, Hyderabad",
+  "Malla Reddy Engineering College, Hyderabad",
+  "Kakatiya Institute of Technology and Science, Warangal",
+  "SR University, Warangal",
+  "Mahindra University, Hyderabad",
+  "University of Hyderabad",
+  "Government College of Technology, Coimbatore",
+  "Karunya Institute of Technology and Sciences, Coimbatore",
+  "Bannari Amman Institute of Technology, Sathyamangalam",
+  "Kongu Engineering College, Erode",
+  "Mepco Schlenk Engineering College, Sivakasi",
+  "Sri Sivasubramaniya Nadar College of Engineering, Chennai",
+  "Rajalakshmi Engineering College, Chennai",
+  "St. Joseph's College of Engineering, Chennai",
+  "Loyola College, Chennai",
+  "Madras Christian College, Chennai",
+  "Dayananda Sagar College of Engineering, Bengaluru",
+  "Bangalore Institute of Technology",
+  "Nitte Meenakshi Institute of Technology, Bengaluru",
+  "JSS Science and Technology University, Mysuru",
+  "National Institute of Engineering, Mysuru",
+  "KLE Technological University, Hubballi",
+  "REVA University, Bengaluru",
+  "Jain University, Bengaluru",
+  "College of Engineering Guindy",
+  "Government Engineering College, Thrissur",
+  "TKM College of Engineering, Kollam",
+  "BIT Mesra",
+  "IIEST Shibpur",
+  "Heritage Institute of Technology, Kolkata",
+  "Institute of Engineering and Management, Kolkata",
+  "Sardar Patel Institute of Technology, Mumbai",
+  "DJ Sanghvi College of Engineering, Mumbai",
+  "Vishwakarma Institute of Technology, Pune",
+  "PICT Pune",
+  "Walchand College of Engineering, Sangli",
+  "LD College of Engineering, Ahmedabad",
+  "Maharaja Agrasen Institute of Technology, Delhi",
+  "IGDTUW, Delhi",
+  "Guru Gobind Singh Indraprastha University, Delhi",
+  "Amity University, Noida",
+  "Galgotias University, Greater Noida",
+  "JIIT Noida",
+  "KIET Group of Institutions, Ghaziabad",
+  "AKGEC Ghaziabad",
+  "HBTU Kanpur",
+  "MMMUT Gorakhpur",
+  "Chitkara University, Punjab",
+  "Sharda University, Greater Noida",
+  "Parul University, Vadodara",
+  "Symbiosis Institute of Technology, Pune",
+  "IGNOU",
 ];
 
 export const DEGREE_OPTIONS = [
@@ -300,3 +415,132 @@ export const EXPERIENCE_OPTIONS = [
   "8–10 years",
   "10+ years",
 ];
+
+export const NOTICE_PERIOD_OPTIONS = [
+  "Immediate",
+  "Serving Notice Period",
+  "15 Days",
+  "30 Days (1 Month)",
+  "45 Days",
+  "60 Days (2 Months)",
+  "90 Days (3 Months)",
+];
+
+export const WORK_MODE_OPTIONS = [
+  "On-site",
+  "Hybrid",
+  "Remote",
+  "Flexible / Any",
+];
+
+export const RELOCATION_OPTIONS = [
+  "Yes",
+  "No",
+  "Open to discussion",
+];
+
+export const WORK_AUTHORIZATION_OPTIONS = [
+  "Authorized to work in India",
+  "Authorized to work in US (Citizen / GC)",
+  "Need Visa Sponsorship",
+  "Authorized without sponsorship",
+  "Student / OPT / CPT",
+];
+
+export const WORK_LOCATION_OPTIONS = [
+  "Bengaluru",
+  "Hyderabad",
+  "Pune",
+  "Chennai",
+  "Mumbai",
+  "Delhi NCR / Gurugram / Noida",
+  "Kolkata",
+  "Remote",
+];
+
+export const BACKLOG_OPTIONS = [
+  "0 (No Active Backlogs)",
+  "Yes",
+  "No",
+  "1",
+  "2",
+];
+
+/* ---------- Degree-aware branch and specialization rules ---------- */
+
+const ENGINEERING_BRANCHES = BRANCH_OPTIONS.slice(
+  0,
+  BRANCH_OPTIONS.indexOf("Robotics and Automation") + 1
+);
+
+const SCIENCE_BRANCHES = [
+  "Computer Science", "Information Technology", "Data Science", "Mathematics", "Statistics",
+  "Physics", "Chemistry", "Electronics", "Biotechnology", "Microbiology", "Biochemistry",
+  "Botany", "Zoology", "Agriculture", "Nursing",
+];
+
+const COMMERCE_BRANCHES = [
+  "General", "Computer Applications", "Accounting and Finance", "Banking and Insurance", "Taxation", "Honours",
+];
+
+const ARTS_BRANCHES = [
+  "English", "Economics", "History", "Political Science", "Psychology", "Sociology",
+  "Journalism and Mass Communication", "Public Administration", "Geography", "Philosophy",
+];
+
+const MANAGEMENT_SPECIALIZATIONS = [
+  "General Management", "Finance", "Marketing", "Human Resources", "Operations & Supply Chain",
+  "Business Analytics", "Information Technology", "International Business", "Entrepreneurship",
+];
+
+const COMPUTER_APPLICATION_SPECIALIZATIONS = [
+  "Artificial Intelligence & Machine Learning", "Data Science & Analytics", "Cyber Security",
+  "Cloud Computing & DevOps", "Full Stack Web Development", "Mobile App Development",
+];
+
+// Optional specializations (honours / minor / PG stream) for branches that are still general
+const SPECIALIZATIONS_BY_BRANCH = {
+  "Computer Science and Engineering (CSE)": [
+    ...COMPUTER_APPLICATION_SPECIALIZATIONS, "Internet of Things (IoT)", "Computer Vision & NLP",
+  ],
+  "Information Technology (IT)": COMPUTER_APPLICATION_SPECIALIZATIONS,
+  "Electronics and Communication Engineering (ECE)": [
+    "VLSI & Embedded Systems", "Communication Systems", "Signal Processing", "Internet of Things (IoT)",
+  ],
+  "Electrical and Electronics Engineering (EEE)": [
+    "Power Systems & Smart Grids", "Power Electronics & Drives", "Control Systems", "Electric Vehicles",
+  ],
+  "Electrical Engineering (EE)": [
+    "Power Systems & Smart Grids", "Power Electronics & Drives", "Control Systems", "Electric Vehicles",
+  ],
+  "Mechanical Engineering": ["Thermal Engineering", "Design Engineering", "Manufacturing", "Robotics & Automation"],
+  "Civil Engineering": [
+    "Structural Engineering", "Geotechnical Engineering", "Transportation Engineering",
+    "Environmental Engineering", "Construction Management",
+  ],
+};
+
+const ENGINEERING_DEGREES = ["B.Tech", "B.E.", "M.Tech", "M.E.", "Integrated M.Tech", "Dual Degree (B.Tech + M.Tech)", "Diploma"];
+
+/** Returns branch choices for a degree, or null when the degree has no branch. */
+export function getBranchOptions(degree) {
+  if (ENGINEERING_DEGREES.includes(degree)) return ENGINEERING_BRANCHES;
+  if (["B.Sc", "M.Sc"].includes(degree)) return SCIENCE_BRANCHES;
+  if (["B.Com", "M.Com"].includes(degree)) return COMMERCE_BRANCHES;
+  if (["B.A.", "M.A."].includes(degree)) return ARTS_BRANCHES;
+  if (["BCA", "MCA", "BBA", "MBA", "PGDM", "LLB", "MBBS", "B.Arch", "B.Pharm", "B.Des"].includes(degree)) return null;
+  return BRANCH_OPTIONS; // empty, Ph.D or manually entered degree
+}
+
+/** Returns specialization choices, or null when asking for one makes no sense. */
+export function getSpecializationOptions(degree, branch) {
+  if (["BCA", "MCA"].includes(degree)) return COMPUTER_APPLICATION_SPECIALIZATIONS;
+  if (["BBA", "MBA", "PGDM"].includes(degree)) return MANAGEMENT_SPECIALIZATIONS;
+  if (degree === "LLB") return ["Corporate Law", "Criminal Law", "Constitutional Law", "Intellectual Property Law"];
+  if (degree === "B.Des") return ["Product Design", "Communication Design", "Fashion Design", "Interaction Design"];
+  if (["MBBS", "B.Arch", "B.Pharm", "B.Sc", "M.Sc", "B.Com", "M.Com", "B.A.", "M.A."].includes(degree)) return null;
+  // Engineering: branches such as "CSE - Data Science" already are the specialization
+  if (SPECIALIZATIONS_BY_BRANCH[branch]) return SPECIALIZATIONS_BY_BRANCH[branch];
+  if (BRANCH_OPTIONS.includes(branch)) return null;
+  return SPECIALIZATION_OPTIONS;
+}

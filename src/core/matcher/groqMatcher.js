@@ -1,48 +1,67 @@
 /**
- * AutFill Groq Contextual Batch Matcher
- * Sends ONLY ambiguous/unmatched fields + safe metadata (never personal profile values)
- * in a single batched backend request, caches identical form structures, and enforces
- * hard local validation on returned mappings.
+ * AutFill Single-Request Groq Matcher Client
+ *
+ * Exact Workflow:
+ * - Never performs local keyword/similarity matching.
+ * - Dynamically retrieves profile field schema (paths/types/hasValue ONLY — ZERO values).
+ * - Sends ALL non-sensitive detected website fields + complete profile schema in ONE Groq request.
+ * - Never silently splits/batches if the form exceeds model limits; reports the limit error cleanly.
  */
 
-import { FIELD_DICTIONARY } from "../mapping/fieldDictionary.js";
 import { API_ENDPOINTS } from "../../shared/constants/api.js";
 import { authorizedFetch } from "../../shared/utils/authFetch.js";
-import { applyValidatedAiMapping, resolveProfileValue } from "./engine.js";
-import { matchOption } from "./optionMatcher.js";
+import {
+  extractProfileSchema,
+  applyGroqMappings,
+  isConsentField,
+  isSensitiveField,
+} from "./engine.js";
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_SINGLE_REQUEST_PAYLOAD_CHARS = 95000;
 const memoryCache = new Map();
 
-function buildFormSignature(ambiguousFields, profileFields) {
-  const fSig = ambiguousFields
+function buildFormSignature(fields, profileSchema, pageMeta = {}) {
+  let pageOriginPath = "";
+  if (pageMeta?.url) {
+    try {
+      const u = new URL(pageMeta.url);
+      pageOriginPath = `${u.origin}${u.pathname}`;
+    } catch {
+      pageOriginPath = String(pageMeta.url).slice(0, 120);
+    }
+  }
+  const fSig = fields
     .map((f) =>
       [
         f.websiteFieldId,
+        f.frameId ?? 0,
         f.label,
         f.name,
         f.id,
         f.type,
         f.controlType,
         f.autocomplete,
+        f.placeholder,
         f.sectionTitle,
         f.nearbyHeading,
+        Array.isArray(f.options)
+          ? f.options.map((o) => `${o?.value ?? ""}:${o?.label ?? ""}`).join(";")
+          : "",
       ].join("|")
     )
     .join("||");
-  const pSig = profileFields
+  const pSig = profileSchema
     .filter((p) => p.hasValue)
-    .map((p) => p.key)
+    .map((p) => p.path)
     .sort()
     .join(",");
-  return `${fSig}::${pSig}`;
+  return `autfill-single-v1::${pageOriginPath}::${fSig}::${pSig}`;
 }
 
 async function getCachedMappings(signature) {
   const mem = memoryCache.get(signature);
-  if (mem && Date.now() - mem.ts < CACHE_TTL_MS) {
-    return mem.mappings;
-  }
+  if (mem && Date.now() - mem.ts < CACHE_TTL_MS) return mem.mappings;
   if (typeof chrome !== "undefined" && chrome.storage?.session) {
     try {
       const store = await chrome.storage.session.get(["groqMatchCache"]);
@@ -52,7 +71,7 @@ async function getCachedMappings(signature) {
         return entry.mappings;
       }
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }
   return null;
@@ -66,92 +85,63 @@ async function setCachedMappings(signature, mappings) {
       const store = await chrome.storage.session.get(["groqMatchCache"]);
       const prev = store?.groqMatchCache || {};
       const keys = Object.keys(prev);
-      if (keys.length > 15) {
-        delete prev[keys[0]];
-      }
+      if (keys.length > 15) delete prev[keys[0]];
       prev[signature] = entry;
       await chrome.storage.session.set({ groqMatchCache: prev });
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }
 }
 
 /**
- * Resolve ambiguous or unmatched fields in a single batched Groq API request via backend.
- *
- * @param {Array} localFields - output of matchFields()
- * @param {object} profile - decrypted user profile (values NEVER sent to backend)
- * @param {string|null} accessToken
- * @param {object} [pageMeta]
- * @returns {Promise<{ fields: Array, source: string }>}
+ * Send all detected form fields and the complete dynamic profile schema
+ * in ONE SINGLE request to Groq via the authenticated backend.
  */
-function needsGroqResolution(field) {
-  if (field.match?.status === "skipped" || field.match?.isConsent) {
-    return false;
-  }
-  if (field.match?.ambiguous || !field.match?.profileKey || field.match?.confidence !== "high") {
-    return true;
-  }
-  // Also leverage the single batched Groq call when a matched dropdown/radio has options
-  // that local optionMatcher couldn't resolve (e.g., non-standard option labels)
-  if (
-    Array.isArray(field.options) &&
-    field.options.length > 0 &&
-    field.match?.value &&
-    ["select-one", "radio-group", "custom-dropdown"].includes(field.controlType)
-  ) {
-    const optRes = matchOption(field.match.value, field.options);
-    if (!optRes.matchedOption) return true;
-  }
-  return false;
-}
-
-export async function resolveAmbiguousFieldsWithGroq(
-  localFields,
+export async function matchFormWithGroq(
+  detectedFields,
   profile,
   accessToken,
-  pageMeta = {}
+  pageMeta = {},
+  { bypassCache = false } = {}
 ) {
-  if (!Array.isArray(localFields) || localFields.length === 0 || !accessToken) {
-    return { fields: localFields, source: "local" };
+  const fields = Array.isArray(detectedFields) ? detectedFields : [];
+  const profileSchema = extractProfileSchema(profile);
+  const validSchemaKeys = new Set(profileSchema.flatMap((s) => [s.path, s.key]));
+
+  if (fields.length === 0) {
+    return { fields: [], source: "empty", profileSchema, groqRequestCount: 0 };
   }
 
-  const ambiguousFields = localFields.filter(needsGroqResolution);
+  const sendableFields = fields.filter((f) => !isSensitiveField(f) && !isConsentField(f));
 
-  if (ambiguousFields.length === 0) {
-    console.log("[groqMatcher] All fields & options resolved locally with high confidence; skipping Groq call");
-    return { fields: localFields, source: "local" };
-  }
-
-  // Only tell backend which profile keys exist and whether they are populated — NEVER values!
-  const profileFields = Object.entries(FIELD_DICTIONARY)
-    .map(([key, def]) => ({
-      key,
-      type: def.dataType || "text",
-      hasValue: Boolean(resolveProfileValue(profile, key)),
-    }))
-    .filter((p) => p.hasValue);
-
-  const signature = buildFormSignature(ambiguousFields, profileFields);
-  const cached = await getCachedMappings(signature);
-  if (cached) {
-    console.log("[groqMatcher] Reusing cached Groq batch mappings");
+  if (sendableFields.length === 0) {
     return {
-      fields: mergeBatchMappings(localFields, cached, profile),
-      source: "cache",
+      fields: applyGroqMappings(fields, [], profile, validSchemaKeys),
+      source: "policy",
+      profileSchema,
+      groqRequestCount: 0,
     };
   }
 
-  const matchedSiblings = localFields
-    .filter((f) => f.match?.profileKey && f.match?.confidence === "high")
-    .map((f) => ({
-      label: f.label,
-      profileField: f.match.profileKey,
-      ...(f.sectionTitle ? { sectionTitle: f.sectionTitle } : {}),
-    }));
+  if (!accessToken) {
+    throw new Error("Authentication required before calling Groq matcher.");
+  }
 
-  const payloadFields = ambiguousFields.map((f) => {
+  const signature = buildFormSignature(sendableFields, profileSchema, pageMeta);
+  if (!bypassCache) {
+    const cached = await getCachedMappings(signature);
+    if (cached) {
+      return {
+        fields: applyGroqMappings(fields, cached, profile, validSchemaKeys),
+        source: "cache",
+        profileSchema,
+        groqRequestCount: 0,
+      };
+    }
+  }
+
+  const payloadFields = sendableFields.map((f) => {
     const out = {
       websiteFieldId: f.websiteFieldId || `field_${f.index}`,
       label: f.label || "",
@@ -164,61 +154,65 @@ export async function resolveAmbiguousFieldsWithGroq(
     if (f.autocomplete) out.autocomplete = f.autocomplete;
     if (f.ariaLabel && f.ariaLabel !== f.label) out.ariaLabel = f.ariaLabel;
     if (f.ariaDescription) out.ariaDescription = f.ariaDescription;
-    if (f.required) out.required = true;
-    if (f.pattern) out.pattern = f.pattern;
-    if (f.inputMode) out.inputMode = f.inputMode;
+    if (f.questionText && f.questionText !== f.label) out.questionText = f.questionText;
+    if (f.groupLabel && f.groupLabel !== f.label) out.groupLabel = f.groupLabel;
+    if (f.parentLabel && f.parentLabel !== f.label) out.parentLabel = f.parentLabel;
+    if (f.fieldsetLegend) out.fieldsetLegend = f.fieldsetLegend;
     if (f.nearbyHeading) out.nearbyHeading = f.nearbyHeading;
     if (f.sectionTitle) out.sectionTitle = f.sectionTitle;
     if (f.surroundingText) out.surroundingText = f.surroundingText;
-    if (Array.isArray(f.options) && f.options.length > 0) out.options = f.options.slice(0, 40);
+    if (f.required) out.required = true;
+    if (f.multiple) out.multiple = true;
+    if (Array.isArray(f.options) && f.options.length > 0) {
+      out.options = f.options.slice(0, 60).map((o) => ({ label: o.label, value: o.value }));
+    }
     return out;
   });
 
-  try {
-    console.log(`[groqMatcher] Sending batch of ${payloadFields.length} ambiguous fields to backend`);
-    const res = await authorizedFetch(
-      API_ENDPOINTS.AI.MATCH_FIELDS,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fields: payloadFields,
-          formContext: {
-            pageTitle: pageMeta?.title || "",
-            matchedSiblings,
-          },
-          profileFields,
-        }),
-      },
-      accessToken
-    );
-
-    if (!res.ok) {
-      console.warn(`[groqMatcher] Backend returned status=${res.status}; keeping local matches`);
-      return { fields: localFields, source: "local-fallback" };
-    }
-
-    const json = await res.json().catch(() => ({}));
-    const mappings = json?.data?.mappings;
-    if (!Array.isArray(mappings)) {
-      return { fields: localFields, source: "local-fallback" };
-    }
-
-    await setCachedMappings(signature, mappings);
-    const merged = mergeBatchMappings(localFields, mappings, profile);
-    return { fields: merged, source: json?.data?.source || "groq" };
-  } catch (err) {
-    console.warn("[groqMatcher] Batch matching error, falling back locally:", err?.message || err);
-    return { fields: localFields, source: "local-fallback" };
-  }
-}
-
-function mergeBatchMappings(localFields, mappings, profile) {
-  const byId = new Map(mappings.map((m) => [m.websiteFieldId, m]));
-  return localFields.map((field) => {
-    const wid = field.websiteFieldId || `field_${field.index}`;
-    const aiMapping = byId.get(wid);
-    if (!aiMapping) return field;
-    return applyValidatedAiMapping(field, aiMapping, profile);
+  const requestBody = JSON.stringify({
+    fields: payloadFields,
+    profileSchema,
+    formContext: {
+      pageTitle: pageMeta?.title || "",
+      pageUrl: pageMeta?.url || "",
+    },
   });
+
+  // Never silently split or batch if the single request exceeds limits
+  if (requestBody.length > MAX_SINGLE_REQUEST_PAYLOAD_CHARS) {
+    throw new Error(
+      `This form (${payloadFields.length} fields, ${requestBody.length} chars) exceeds the single-request Groq payload limit. Splitting into batches is disabled by design.`
+    );
+  }
+
+  console.log(`[groqMatcher] Sending ONE Groq request with ${payloadFields.length} fields and ${profileSchema.length} schema keys`);
+  const res = await authorizedFetch(
+    API_ENDPOINTS.AI.MATCH_FIELDS,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: requestBody,
+    },
+    accessToken
+  );
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json?.message || `Groq matching request failed (HTTP ${res.status}).`);
+  }
+
+  const mappings = json?.data?.mappings;
+  if (!Array.isArray(mappings)) {
+    throw new Error("Groq returned an invalid response structure.");
+  }
+
+  await setCachedMappings(signature, mappings);
+
+  return {
+    fields: applyGroqMappings(fields, mappings, profile, validSchemaKeys),
+    source: json?.data?.source || "groq",
+    model: json?.data?.model,
+    profileSchema,
+    groqRequestCount: 1,
+  };
 }

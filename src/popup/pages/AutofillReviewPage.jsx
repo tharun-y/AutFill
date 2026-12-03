@@ -1,6 +1,9 @@
-import { useState } from "react";
-import { FIELD_DICTIONARY } from "../../core/mapping/fieldDictionary.js";
-import { resolveProfileValue, categorizeConfidence } from "../../core/matcher/engine.js";
+import { useState, useMemo } from "react";
+import {
+  extractProfileSchema,
+  resolveOperationValue,
+  categorizeConfidence,
+} from "../../core/matcher/engine.js";
 import { matchOption, matchMultiOptions } from "../../core/matcher/optionMatcher.js";
 import { API_ENDPOINTS } from "../../shared/constants/api.js";
 import { authorizedFetch } from "../../shared/utils/authFetch.js";
@@ -8,7 +11,7 @@ import { authorizedFetch } from "../../shared/utils/authFetch.js";
 const CONFIDENCE_COLORS = {
   high: "bg-black text-white",
   medium: "bg-neutral-200 text-black",
-  low: "bg-white text-neutral-500 border border-neutral-300",
+  low: "bg-white text-neutral-600 border border-neutral-300",
 };
 
 const CONFIDENCE_LABELS = {
@@ -17,11 +20,13 @@ const CONFIDENCE_LABELS = {
   low: "Manual",
 };
 
-const PROFILE_KEY_OPTIONS = Object.keys(FIELD_DICTIONARY);
 const DEPENDENT_PARENTS = {
   state: "country",
+  "address.state": "country",
   district: "state",
+  "address.district": "state",
   city: "state",
+  "address.city": "state",
 };
 
 function getOptionPreview(field) {
@@ -29,11 +34,11 @@ function getOptionPreview(field) {
   if (!val || !Array.isArray(field.options) || field.options.length === 0) {
     return null;
   }
-  if (field.controlType === "checkbox-group") {
-    const matched = matchMultiOptions(val, field.options);
+  if (field.controlType === "checkbox-group" || field.controlType === "select-multiple") {
+    const matched = matchMultiOptions(val, field.options, field.match?.optionAliases || null);
     return matched.length > 0
       ? { ok: true, text: matched.map((m) => m.label || m.value).join(", ") }
-      : { ok: false, text: "No matching checkbox option" };
+      : { ok: false, text: "No matching multi-select option" };
   }
   if (
     field.controlType === "select-one" ||
@@ -55,18 +60,35 @@ function getOptionPreview(field) {
   return null;
 }
 
+function getFieldLifecycleStatus(field, isSelected) {
+  if (field.isConsent || field.match?.isConsent) return "Consent";
+  const hasMapping =
+    Boolean(field.match?.profileKey) ||
+    (Array.isArray(field.match?.profileFields) && field.match.profileFields.length > 0);
+  if (!hasMapping) return "Detected";
+  if (!field.match?.value) return "Missing Value";
+  if (field.match?.ambiguous) return isSelected ? "Approved (Ambiguous)" : "Ambiguous";
+  return isSelected ? "Approved" : "Matched";
+}
+
 export function AutofillReviewPage({ matchedFields, profile, accessToken, onExecute, onBack }) {
   const [fields, setFields] = useState(matchedFields);
+  const profileSchema = useMemo(() => extractProfileSchema(profile), [profile]);
+  const validSchemaKeys = useMemo(
+    () => new Set(profileSchema.flatMap((s) => [s.path, s.key])),
+    [profileSchema]
+  );
+
   const [selected, setSelected] = useState(() => {
     const init = {};
     matchedFields.forEach((field) => {
-      // Only 95-100% strong, unambiguous, non-consent matches are pre-selected automatically
       if (
         !field.isConsent &&
         !field.match?.isConsent &&
         field.match?.profileKey &&
         field.match?.confidence === "high" &&
         !field.match?.requiresConfirmation &&
+        !field.match?.ambiguous &&
         field.match?.value
       ) {
         init[field.index] = true;
@@ -101,10 +123,15 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
     setSelected((prev) => ({ ...prev, [index]: !prev[index] }));
   }
 
-  function handleChangeMapping(fieldIndex, newKey, aiMeta = null) {
-    const resolved = newKey ? resolveProfileValue(profile, newKey) : null;
-    const scoreNum = aiMeta?.confidence ? Math.round(aiMeta.confidence * 100) : newKey ? 100 : 0;
-    const conf = newKey
+  function handleChangeMapping(fieldIndex, newPath, aiMeta = null) {
+    const targetField = fields.find((f) => f.index === fieldIndex);
+    const operation = newPath === "derived.age" || newPath === "age" ? "age_from_dob" : "direct";
+    const resolved = newPath
+      ? resolveOperationValue(profile, { profileFields: [newPath], operation }, targetField)
+      : null;
+
+    const scoreNum = aiMeta?.confidence ? Math.round(aiMeta.confidence * 100) : newPath ? 100 : 0;
+    const conf = newPath
       ? aiMeta?.confidence
         ? categorizeConfidence(aiMeta.confidence)
         : "high"
@@ -117,21 +144,40 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
               ...f,
               match: {
                 ...f.match,
-                profileKey: newKey || null,
+                profileFields: newPath ? [newPath] : [],
+                profileKey: newPath || null,
+                primaryPath: newPath || null,
+                operation,
                 value: resolved ?? "",
                 confidence: conf,
                 score: scoreNum,
+                ambiguous: Boolean(aiMeta?.confidence && conf !== "high"),
                 requiresConfirmation: conf !== "high",
-                reason: aiMeta?.reason || "",
+                reason: aiMeta?.reason || (newPath ? "Selected manually during review." : ""),
                 source: aiMeta ? "groq" : "manual",
               },
             }
           : f
       )
     );
-    if (newKey && resolved) {
-      setSelected((prev) => ({ ...prev, [fieldIndex]: true }));
-    } else {
+    setSelected((prev) => ({ ...prev, [fieldIndex]: Boolean(newPath && resolved) }));
+  }
+
+  function handleEditProposedValue(fieldIndex, customValue) {
+    setFields((prev) =>
+      prev.map((f) =>
+        f.index === fieldIndex
+          ? {
+              ...f,
+              match: {
+                ...f.match,
+                value: customValue,
+              },
+            }
+          : f
+      )
+    );
+    if (!customValue || !String(customValue).trim()) {
       setSelected((prev) => ({ ...prev, [fieldIndex]: false }));
     }
   }
@@ -145,9 +191,7 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
         API_ENDPOINTS.AI.CLASSIFY,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             label: field.label,
             placeholder: field.placeholder,
@@ -157,6 +201,8 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
             autocomplete: field.autocomplete,
             sectionTitle: field.sectionTitle,
             nearbyHeading: field.nearbyHeading,
+            surroundingText: field.surroundingText,
+            profileSchema,
           }),
         },
         accessToken
@@ -164,11 +210,10 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || "AI suggestion failed.");
       const suggestedKey = json.data?.suggestion || json.data?.profileKey;
-      console.log(`[AutofillReview] AI suggestion source=${json.data?.source} key=${suggestedKey}`);
-      if (suggestedKey && FIELD_DICTIONARY[suggestedKey]) {
+      if (suggestedKey && validSchemaKeys.has(suggestedKey)) {
         handleChangeMapping(field.index, suggestedKey, {
-          confidence: 0.9,
-          reason: `Suggested via ${json.data?.source || "AI"}`,
+          confidence: 0.88,
+          reason: "Suggested by Groq AI",
         });
       } else {
         setError(`No matching profile field found for "${field.label}".`);
@@ -189,10 +234,15 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
         .filter((f) => selected[f.index] && f.match?.value)
         .map((f) => ({
           index: f.index,
+          frameId: f.frameId ?? 0,
+          frameFieldIndex: f.frameFieldIndex ?? f.index,
+          autfillUid: f.autfillUid,
+          label: f.label,
+          controlType: f.controlType,
           value: f.match.value,
-          overwrite: false,
-          profileKey: f.match.profileKey || undefined,
-          dependsOn: DEPENDENT_PARENTS[f.match.profileKey] || undefined,
+          overwrite: true,
+          profileKey: f.match.primaryPath || f.match.profileKey || undefined,
+          dependsOn: DEPENDENT_PARENTS[f.match.primaryPath || f.match.profileKey] || undefined,
           optionAliases: f.match.optionAliases || undefined,
           explicitConsentApproved: Boolean(f.isConsent && selected[f.index]),
         }));
@@ -207,31 +257,56 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
   }
 
   if (results) {
-    const failed = (results.results || []).filter((r) => !r.success);
+    const rawResults = results.results || [];
+    const verifiedItems = rawResults.filter((r) => r.verified);
+    const filledItems = rawResults.filter((r) => r.success && !r.verified);
+    const skippedItems = rawResults.filter((r) => r.status === "skipped");
+    const failedItems = rawResults.filter((r) => !r.success && r.status !== "skipped");
+
     return (
-      <div className="p-5 bg-white text-black">
-        <div className="text-center py-6 border border-neutral-200 rounded-md mb-4 px-4">
-          <div className="w-10 h-10 mx-auto mb-3 rounded-full bg-black text-white flex items-center justify-center font-bold text-sm">
-            {failed.length === 0 ? "OK" : "!"}
+      <div className="p-4 bg-white text-black space-y-3">
+        <div className="text-center py-4 border border-neutral-200 rounded-md px-3">
+          <div className="w-9 h-9 mx-auto mb-2 rounded-full bg-black text-white flex items-center justify-center font-bold text-xs">
+            {failedItems.length === 0 ? "OK" : "!"}
           </div>
-          <h2 className="text-sm font-semibold text-black">Autofill Complete</h2>
-          <p className="text-xs text-neutral-500 mt-1">
-            {results.successCount} of {selectedCount} fields filled.
+          <h2 className="text-sm font-semibold text-black">Autofill Summary</h2>
+          <p className="text-xs text-neutral-600 mt-1">
+            {verifiedItems.length} verified, {filledItems.length} filled, {skippedItems.length} skipped, {failedItems.length} failed
           </p>
-          {failed.length > 0 && (
-            <div className="mt-3 text-left space-y-1 max-h-28 overflow-y-auto border-t border-neutral-200 pt-2">
-              {failed.map((item) => {
-                const matchField = fields.find((f) => f.index === item.index);
-                return (
-                  <p key={item.index} className="text-[11px] text-neutral-600">
-                    • <span className="font-medium text-black">{matchField?.label || `#${item.index}`}</span>:{" "}
-                    {item.reason || "Could not fill"}
-                  </p>
-                );
-              })}
-            </div>
-          )}
         </div>
+
+        <div className="max-h-56 overflow-y-auto space-y-1.5 border border-neutral-200 rounded-md p-2">
+          {rawResults.map((item) => {
+            const matchField = fields.find((f) => f.index === item.index);
+            const badge = item.verified
+              ? "Verified"
+              : item.success
+              ? "Filled"
+              : item.status === "skipped"
+              ? "Skipped"
+              : "Failed";
+            return (
+              <div key={item.index} className="text-[11px] flex items-start justify-between gap-2 py-1 border-b border-neutral-100 last:border-b-0">
+                <div className="min-w-0">
+                  <span className="font-medium text-black block truncate">
+                    {matchField?.label || `#${item.index}`}
+                  </span>
+                  {item.reason && (
+                    <span className="text-neutral-500 block">{item.reason}</span>
+                  )}
+                </div>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] shrink-0 ${
+                    item.success ? "bg-black text-white" : "border border-neutral-300 text-neutral-600"
+                  }`}
+                >
+                  {badge}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
         <button
           type="button"
           onClick={onBack}
@@ -263,10 +338,22 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
 
       <div className="max-h-72 overflow-y-auto space-y-1.5">
         {fields.map((field) => {
-          const hasMatch = !!field.match?.profileKey;
-          const hasValue = !!(hasMatch && field.match?.value);
-          const isSelected = !!selected[field.index];
+          const isMultiCombine =
+            field.match?.operation === "concatenate" &&
+            Array.isArray(field.match?.profileFields) &&
+            field.match.profileFields.length > 1;
+          const hasMatch = Boolean(
+            field.match?.profileKey ||
+              (Array.isArray(field.match?.profileFields) && field.match.profileFields.length > 0)
+          );
+          const hasValue = Boolean(hasMatch && field.match?.value);
+          const isSelected = Boolean(selected[field.index]);
           const optionPreview = getOptionPreview(field);
+          const lifecycleStatus = getFieldLifecycleStatus(field, isSelected);
+          const missingValue = hasMatch && !field.match?.value;
+          const selectVal = isMultiCombine
+            ? "__combined__"
+            : field.match?.primaryPath || field.match?.profileKey || "";
 
           return (
             <div
@@ -276,7 +363,7 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
                   ? "border-black bg-neutral-50"
                   : hasMatch
                   ? "border-neutral-200 bg-white"
-                  : "border-neutral-200 bg-neutral-50 opacity-75"
+                  : "border-neutral-200 bg-neutral-50 opacity-85"
               }`}
             >
               {hasValue && !field.isConsent ? (
@@ -300,19 +387,26 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
                       </span>
                     ) : null}
                   </span>
-                  {field.isConsent ? (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded border border-black text-black shrink-0">
-                      Consent
-                    </span>
-                  ) : hasMatch ? (
-                    <span
-                      className={`text-[11px] px-1.5 py-0.5 rounded shrink-0 ${
-                        CONFIDENCE_COLORS[field.match.confidence] || CONFIDENCE_COLORS.low
-                      }`}
-                    >
-                      {CONFIDENCE_LABELS[field.match.confidence] || "Match"} {field.match.score}%
-                    </span>
-                  ) : null}
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className="text-[10px] text-neutral-500">{lifecycleStatus}</span>
+                    {field.isConsent ? (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded border border-black text-black shrink-0">
+                        Consent
+                      </span>
+                    ) : hasMatch ? (
+                      <span
+                        className={`text-[11px] px-1.5 py-0.5 rounded shrink-0 ${
+                          CONFIDENCE_COLORS[field.match.confidence] || CONFIDENCE_COLORS.low
+                        }`}
+                      >
+                        {CONFIDENCE_LABELS[field.match.confidence] || "Match"} {field.match.score}%
+                      </span>
+                    ) : (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded border border-neutral-300 text-neutral-500 shrink-0">
+                        Manual
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {field.isConsent ? (
@@ -323,14 +417,23 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
                   <>
                     <div className="flex items-center gap-1.5">
                       <select
-                        value={field.match?.profileKey || ""}
-                        onChange={(e) => handleChangeMapping(field.index, e.target.value)}
+                        value={selectVal}
+                        onChange={(e) => {
+                          if (e.target.value !== "__combined__") {
+                            handleChangeMapping(field.index, e.target.value);
+                          }
+                        }}
                         className="flex-1 text-[11px] px-2 py-1 border border-neutral-300 rounded bg-white text-black focus:outline-none focus:border-black"
                       >
-                        <option value="">-- Skip / Unmapped --</option>
-                        {PROFILE_KEY_OPTIONS.map((key) => (
-                          <option key={key} value={key}>
-                            {key}
+                        <option value="">-- Skip / Manual Input --</option>
+                        {isMultiCombine && (
+                          <option value="__combined__">
+                            {field.match.profileFields.join(" + ")} (concatenate)
+                          </option>
+                        )}
+                        {profileSchema.map((item) => (
+                          <option key={item.path} value={item.path}>
+                            {item.path} {item.hasValue ? "" : "(empty)"}
                           </option>
                         ))}
                       </select>
@@ -341,7 +444,7 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
                           onClick={() => handleAiSuggest(field)}
                           disabled={aiLoadingIndex === field.index}
                           className="text-[11px] px-2 py-1 border border-black bg-white text-black rounded hover:bg-neutral-100 shrink-0 cursor-pointer"
-                          title="Ask AI to classify this field (metadata only)"
+                          title="Ask Groq AI to classify this field"
                         >
                           {aiLoadingIndex === field.index ? "..." : "AI"}
                         </button>
@@ -349,9 +452,26 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
                     </div>
 
                     {hasMatch && (
-                      <div className="text-xs text-neutral-700 truncate font-mono">
-                        {field.match.value ? `"${field.match.value}"` : "(empty in profile)"}
-                      </div>
+                      missingValue ? (
+                        <div className="text-[11px] text-neutral-500 italic">
+                          Missing in profile — add in Dashboard or enter below:
+                          <input
+                            type="text"
+                            value={field.match.value || ""}
+                            onChange={(e) => handleEditProposedValue(field.index, e.target.value)}
+                            placeholder="Enter value for this form"
+                            className="mt-1 w-full text-[11px] px-2 py-1 border border-neutral-300 rounded bg-white text-black font-mono focus:outline-none focus:border-black not-italic"
+                          />
+                        </div>
+                      ) : (
+                        <input
+                          type="text"
+                          value={field.match.value || ""}
+                          onChange={(e) => handleEditProposedValue(field.index, e.target.value)}
+                          aria-label={`Proposed value for ${field.label}`}
+                          className="w-full text-[11px] px-2 py-1 border border-neutral-200 rounded bg-white text-neutral-800 font-mono focus:outline-none focus:border-black"
+                        />
+                      )
                     )}
 
                     {optionPreview && (
@@ -381,7 +501,7 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
 
       <div className="border-t border-neutral-200 pt-3 space-y-2">
         <div className="text-xs text-neutral-500 text-center">
-          {selectedCount} of {fillableFields.length} matched fields selected
+          {selectedCount} of {fillableFields.length} matched fields approved
         </div>
         <button
           type="button"
@@ -389,7 +509,7 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
           disabled={executing || selectedCount === 0}
           className="w-full py-2.5 bg-black text-white text-sm font-medium rounded-md hover:bg-neutral-800 disabled:opacity-50 transition-colors cursor-pointer"
         >
-          {executing ? "Filling..." : `Fill ${selectedCount} Fields`}
+          {executing ? "Filling..." : `Fill ${selectedCount} Approved Fields`}
         </button>
         <p className="text-[11px] text-neutral-400 text-center">
           Forms are never submitted automatically.

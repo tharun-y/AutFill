@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { matchFields } from "../../core/matcher/engine.js";
-import { resolveAmbiguousFieldsWithGroq } from "../../core/matcher/groqMatcher.js";
+import { matchFormWithGroq } from "../../core/matcher/groqMatcher.js";
 import {
   getProfileMeta,
   loadSessionVaultSecret,
@@ -25,6 +24,20 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
   const [unlockError, setUnlockError] = useState("");
   const [reviewing, setReviewing] = useState(false);
   const [removedIndices, setRemovedIndices] = useState({});
+  const [domUpdated, setDomUpdated] = useState(false);
+
+  useEffect(() => {
+    if (typeof chrome === "undefined" || !chrome.runtime?.onMessage) return;
+    const onMsg = (msg) => {
+      if (msg?.type === "AUTFILL_DOM_CHANGED" && result) {
+        setDomUpdated(true);
+      }
+    };
+    chrome.runtime.onMessage.addListener(onMsg);
+    return () => {
+      chrome.runtime.onMessage.removeListener?.(onMsg);
+    };
+  }, [result]);
 
   useEffect(() => {
     async function initVault() {
@@ -118,6 +131,7 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
     setLoading(true);
     setResult(null);
     setRemovedIndices({});
+    setDomUpdated(false);
     setError("");
     try {
       if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
@@ -126,20 +140,24 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
       const response = await chrome.runtime.sendMessage({ type: "INSPECT_ACTIVE_TAB" });
       if (!response?.success) throw new Error(response?.error || "Inspection failed.");
 
-      const localMatched = matchFields(response.data?.fields || [], profile);
-      const { fields: finalMatched, source: aiSource } = await resolveAmbiguousFieldsWithGroq(
-        localMatched,
+      const {
+        fields: finalMatched,
+        source: aiSource,
+        groqRequestCount,
+      } = await matchFormWithGroq(
+        response.data?.fields || [],
         profile,
         accessToken,
         response.data?.page
       );
       console.log(
-        `[Popup] Page inspected: totalFields=${response.data?.totalFields ?? 0} matchSource=${aiSource}`
+        `[Popup] Page inspected: totalFields=${response.data?.totalFields ?? 0} matchSource=${aiSource} groqRequests=${groqRequestCount}`
       );
       setResult({
         ...response.data,
         fields: finalMatched,
         aiSource,
+        groqRequestCount,
       });
     } catch (err) {
       console.error("[Popup] Inspect error:", err.message);
@@ -177,11 +195,11 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
     );
   }
 
-  const matchedFields =
+    const matchedFields =
     result?.fields?.filter(
       (f) =>
         !removedIndices[f.index] &&
-        f.match?.profileKey &&
+        (f.match?.profileKey || (Array.isArray(f.match?.profileFields) && f.match.profileFields.length > 0)) &&
         f.match?.value &&
         f.match.value.toString().trim() !== ""
     ) || [];
@@ -318,6 +336,25 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
         {error && (
           <div className="text-xs text-black bg-neutral-100 border border-black p-2.5 rounded-md">
             {error}
+          </div>
+        )}
+
+        {domUpdated && result && (
+          <div className="text-[11px] text-black bg-neutral-100 border border-neutral-400 px-2.5 py-2 rounded-md flex items-center justify-between gap-2">
+            <span>New form fields appeared dynamically.</span>
+            <button
+              type="button"
+              onClick={inspectPage}
+              className="underline font-semibold shrink-0 cursor-pointer"
+            >
+              Re-inspect
+            </button>
+          </div>
+        )}
+
+        {result?.inaccessibleFrames?.length > 0 && (
+          <div className="text-[11px] text-neutral-700 bg-neutral-50 border border-neutral-300 px-2.5 py-1.5 rounded-md">
+            {result.inaccessibleFrames.length} embedded cross-origin iframe(s) blocked by browser policy.
           </div>
         )}
 

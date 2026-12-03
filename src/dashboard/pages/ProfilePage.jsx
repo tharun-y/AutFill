@@ -4,8 +4,8 @@ import { PasswordInput } from "../../shared/components/PasswordInput.jsx";
 import {
   INDIAN_COLLEGES,
   DEGREE_OPTIONS,
-  BRANCH_OPTIONS,
-  SPECIALIZATION_OPTIONS,
+  getBranchOptions,
+  getSpecializationOptions,
   SCHOOL_BOARDS,
   STREAM_12TH_OPTIONS,
   YEAR_OPTIONS,
@@ -14,6 +14,12 @@ import {
   NATIONALITY_OPTIONS,
   JOB_TITLE_OPTIONS,
   EXPERIENCE_OPTIONS,
+  NOTICE_PERIOD_OPTIONS,
+  WORK_MODE_OPTIONS,
+  RELOCATION_OPTIONS,
+  WORK_AUTHORIZATION_OPTIONS,
+  WORK_LOCATION_OPTIONS,
+  BACKLOG_OPTIONS,
 } from "../../shared/constants/educationOptions.js";
 
 const SECTION_LABELS = {
@@ -106,6 +112,70 @@ function SelectOrManualField({ label, value, onChange, options, placeholder = "E
           className="mt-2 w-full px-3 py-2 text-sm bg-white text-black border border-neutral-300 rounded-md focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
         />
       )}
+    </div>
+  );
+}
+
+const FIELD_CLASS =
+  "w-full px-3 py-2 text-sm bg-white text-black border border-neutral-300 rounded-md focus:outline-none focus:ring-1 focus:ring-black focus:border-black";
+
+// Keeps the raw text while typing, so commas and spaces are not erased
+function ListField({ label, value, onChange, placeholder, multiline = false }) {
+  const parse = (text) => text.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+  const saved = Array.isArray(value) ? value : parse(String(value || ""));
+  const [text, setText] = useState(saved.join(", "));
+  // If the profile changed from outside (load or sync), show the new list
+  const inSync = JSON.stringify(parse(text)) === JSON.stringify(saved);
+  const shown = inSync ? text : saved.join(", ");
+  const Tag = multiline ? "textarea" : "input";
+
+  return (
+    <div className="col-span-2">
+      <label className="block text-xs font-medium text-neutral-700 mb-1.5">{label}</label>
+      <Tag
+        {...(multiline ? {} : { type: "text" })}
+        value={shown}
+        onChange={(e) => {
+          setText(e.target.value);
+          onChange(parse(e.target.value));
+        }}
+        onBlur={() => setText(parse(shown).join(", "))}
+        placeholder={placeholder}
+        className={multiline ? `${FIELD_CLASS} h-20 resize-none` : FIELD_CLASS}
+      />
+      {saved.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {saved.map((item, i) => (
+            <span key={`${item}-${i}`} className="text-xs border border-neutral-300 rounded-full px-2 py-0.5 text-black">
+              {item}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Type to search the list, or keep whatever you typed
+function SearchField({ id, label, value, onChange, options, placeholder }) {
+  return (
+    <div>
+      <label htmlFor={id} className="block text-xs font-medium text-neutral-700 mb-1.5">{label}</label>
+      <input
+        id={id}
+        type="text"
+        list={`${id}-list`}
+        value={value || ""}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        autoComplete="off"
+        className={FIELD_CLASS}
+      />
+      <datalist id={`${id}-list`}>
+        {options.map((o) => (
+          <option key={o} value={o} />
+        ))}
+      </datalist>
     </div>
   );
 }
@@ -230,6 +300,20 @@ export function ProfilePage({
         field === "cgpa" || field === "percentage"
           ? applyGradeConversion(current, field, value)
           : { ...current, [field]: value };
+      if (field === "degree" || field === "department") {
+        const next = { ...education[index] };
+        const branches = getBranchOptions(next.degree);
+        if (field === "degree" && DEGREE_OPTIONS.includes(value)) {
+          if (!branches) next.department = "";
+          else if (next.department && !branches.includes(next.department)) next.department = "";
+        }
+        const specs = getSpecializationOptions(next.degree, next.department);
+        if (next.specialization && (!specs || !specs.includes(next.specialization))) {
+          // keep manual entries unless the field disappears
+          if (!specs || DEGREE_OPTIONS.includes(next.degree)) next.specialization = "";
+        }
+        education[index] = next;
+      }
       return { ...prev, education };
     });
   }
@@ -446,6 +530,7 @@ export function ProfilePage({
               <InputField label="Middle Name" value={profile.basic?.middleName} onChange={(v) => updateField("basic", "middleName", v)} placeholder="M." />
               <InputField label="Last Name" value={profile.basic?.lastName} onChange={(v) => updateField("basic", "lastName", v)} placeholder="Doe" />
               <InputField label="Full Name" value={profile.basic?.fullName} onChange={(v) => updateField("basic", "fullName", v)} placeholder="John M. Doe" />
+              <InputField label="Username / Handle" value={profile.basic?.username} onChange={(v) => updateField("basic", "username", v)} placeholder="johndoe_dev" />
               <InputField label="Date of Birth" type="date" value={profile.basic?.dateOfBirth} onChange={(v) => updateField("basic", "dateOfBirth", v)} />
               <SelectField
                 label="Gender"
@@ -525,6 +610,14 @@ export function ProfilePage({
                 onChange={(v) => updateField("address", "billingAddress", v)}
                 placeholder="Billing address"
               />
+              <div className="col-span-2">
+                <InputField
+                  label="Delivery Instructions (E-commerce / Courier)"
+                  value={profile.address?.deliveryInstructions}
+                  onChange={(v) => updateField("address", "deliveryInstructions", v)}
+                  placeholder="Call on arrival / Leave at security gate"
+                />
+              </div>
             </div>
           )}
 
@@ -572,12 +665,13 @@ export function ProfilePage({
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="col-span-2">
-                        <SelectOrManualField
+                        <SearchField
+                          id={`college-${edu.id || i}`}
                           label="College / Institution"
                           value={edu.institution}
                           onChange={(v) => updateEdu(i, "institution", v)}
                           options={INDIAN_COLLEGES}
-                          placeholder="Enter your college / university name"
+                          placeholder="Type to search, or enter your college name"
                         />
                       </div>
                       <SelectOrManualField
@@ -587,20 +681,26 @@ export function ProfilePage({
                         options={DEGREE_OPTIONS}
                         placeholder="Enter degree (e.g. B.Tech)"
                       />
-                      <SelectOrManualField
-                        label="Branch / Department"
-                        value={edu.department}
-                        onChange={(v) => updateEdu(i, "department", v)}
-                        options={BRANCH_OPTIONS}
-                        placeholder="Enter branch / department"
-                      />
-                      <SelectOrManualField
-                        label="Specialization"
-                        value={edu.specialization}
-                        onChange={(v) => updateEdu(i, "specialization", v)}
-                        options={SPECIALIZATION_OPTIONS}
-                        placeholder="Enter specialization"
-                      />
+                      {getBranchOptions(edu.degree) && (
+                        <SelectOrManualField
+                          key={`branch-${edu.degree}`}
+                          label="Branch / Department"
+                          value={edu.department}
+                          onChange={(v) => updateEdu(i, "department", v)}
+                          options={getBranchOptions(edu.degree)}
+                          placeholder="Enter branch / department"
+                        />
+                      )}
+                      {getSpecializationOptions(edu.degree, edu.department) && (
+                        <SelectOrManualField
+                          key={`spec-${edu.degree}-${edu.department}`}
+                          label="Specialization (optional)"
+                          value={edu.specialization}
+                          onChange={(v) => updateEdu(i, "specialization", v)}
+                          options={getSpecializationOptions(edu.degree, edu.department)}
+                          placeholder="Enter specialization"
+                        />
+                      )}
                       <SelectOrManualField
                         label="Start Year"
                         value={edu.startYear}
@@ -617,6 +717,14 @@ export function ProfilePage({
                       />
                       <InputField label="CGPA" value={edu.cgpa} onChange={(v) => updateEdu(i, "cgpa", v)} placeholder="8.5" />
                       <InputField label="Percentage" value={edu.percentage} onChange={(v) => updateEdu(i, "percentage", v)} placeholder="85%" />
+                      <InputField label="Roll No. / Registration ID / USN" value={edu.rollNumber} onChange={(v) => updateEdu(i, "rollNumber", v)} placeholder="e.g. 21BCS045" />
+                      <SelectOrManualField
+                        label="Active Backlogs"
+                        value={edu.activeBacklogs}
+                        onChange={(v) => updateEdu(i, "activeBacklogs", v)}
+                        options={BACKLOG_OPTIONS}
+                        placeholder="e.g. 0 or No"
+                      />
                     </div>
                   </div>
                 ))}
@@ -647,25 +755,44 @@ export function ProfilePage({
                   { value: "internship", label: "Internship" },
                 ]}
               />
-              <SelectOrManualField label="Years of Experience" value={profile.professional?.workExperience} onChange={(v) => updateField("professional", "workExperience", v)} options={EXPERIENCE_OPTIONS} placeholder="e.g. 3 years" />
+              <SelectOrManualField label="Total Work Experience" value={profile.professional?.workExperience} onChange={(v) => updateField("professional", "workExperience", v)} options={EXPERIENCE_OPTIONS} placeholder="e.g. 2 years" />
+              <SelectOrManualField label="Relevant Experience" value={profile.professional?.relevantExperience} onChange={(v) => updateField("professional", "relevantExperience", v)} options={EXPERIENCE_OPTIONS} placeholder="e.g. 1.5 years" />
+              <SelectOrManualField label="Notice Period" value={profile.professional?.noticePeriod} onChange={(v) => updateField("professional", "noticePeriod", v)} options={NOTICE_PERIOD_OPTIONS} placeholder="e.g. Immediate or 30 Days" />
+              <InputField label="Current CTC / Salary" value={profile.professional?.currentCtc} onChange={(v) => updateField("professional", "currentCtc", v)} placeholder="e.g. 8 LPA / $85,000" />
+              <InputField label="Expected CTC / Salary" value={profile.professional?.expectedCtc} onChange={(v) => updateField("professional", "expectedCtc", v)} placeholder="e.g. 12 LPA / $105,000" />
+              <SelectOrManualField label="Work Mode Preference" value={profile.professional?.workModePreference} onChange={(v) => updateField("professional", "workModePreference", v)} options={WORK_MODE_OPTIONS} placeholder="Remote / Hybrid / On-site" />
+              <SelectOrManualField label="Willing to Relocate" value={profile.professional?.willingToRelocate} onChange={(v) => updateField("professional", "willingToRelocate", v)} options={RELOCATION_OPTIONS} placeholder="Yes / No" />
+              <div className="col-span-2">
+                <SelectOrManualField label="Work Authorization / Visa Status" value={profile.professional?.workAuthorization} onChange={(v) => updateField("professional", "workAuthorization", v)} options={WORK_AUTHORIZATION_OPTIONS} placeholder="e.g. Authorized to work in India" />
+              </div>
+              <ListField
+                label="Preferred Work Locations (comma-separated)"
+                value={profile.professional?.preferredWorkLocations}
+                onChange={(list) => updateField("professional", "preferredWorkLocations", list)}
+                placeholder={`e.g. ${WORK_LOCATION_OPTIONS.slice(0, 4).join(", ")}`}
+              />
+              <ListField
+                label="Languages Known (comma-separated)"
+                value={profile.professional?.languagesKnown}
+                onChange={(list) => updateField("professional", "languagesKnown", list)}
+                placeholder="English, Hindi, Telugu"
+              />
+              <ListField
+                label="Skills (comma-separated)"
+                value={profile.professional?.skills}
+                onChange={(list) => updateField("professional", "skills", list)}
+                placeholder="React, Node.js, Python, SQL"
+                multiline
+              />
               <div className="col-span-2">
                 <label className="block text-xs font-medium text-neutral-700 mb-1.5">
-                  Skills (comma-separated)
+                  Professional Summary / Cover Note
                 </label>
                 <textarea
-                  value={(profile.professional?.skills || []).join(", ")}
-                  onChange={(e) =>
-                    updateField(
-                      "professional",
-                      "skills",
-                      e.target.value
-                        .split(",")
-                        .map((s) => s.trim())
-                        .filter(Boolean)
-                    )
-                  }
-                  className="w-full px-3 py-2 text-sm bg-white text-black border border-neutral-300 rounded-md focus:outline-none focus:ring-1 focus:ring-black focus:border-black h-20 resize-none"
-                  placeholder="React, Node.js, Python, SQL"
+                  value={profile.professional?.summary || ""}
+                  onChange={(e) => updateField("professional", "summary", e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white text-black border border-neutral-300 rounded-md focus:outline-none focus:ring-1 focus:ring-black focus:border-black h-24 resize-none"
+                  placeholder="Short bio or cover note for job applications..."
                 />
               </div>
             </div>
@@ -679,11 +806,20 @@ export function ProfilePage({
           )}
 
           {activeSection === "online" && (
-            <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div className="col-span-2">
+                <InputField label="Resume / CV URL (Drive / Hosted Link)" type="url" value={profile.online?.resumeUrl} onChange={(v) => updateField("online", "resumeUrl", v)} placeholder="https://drive.google.com/file/d/..." />
+              </div>
               <InputField label="LinkedIn URL" type="url" value={profile.online?.linkedinUrl} onChange={(v) => updateField("online", "linkedinUrl", v)} placeholder="https://linkedin.com/in/yourname" />
               <InputField label="GitHub URL" type="url" value={profile.online?.githubUrl} onChange={(v) => updateField("online", "githubUrl", v)} placeholder="https://github.com/yourname" />
               <InputField label="Portfolio URL" type="url" value={profile.online?.portfolioUrl} onChange={(v) => updateField("online", "portfolioUrl", v)} placeholder="https://yourportfolio.com" />
-              <InputField label="Website" type="url" value={profile.online?.website} onChange={(v) => updateField("online", "website", v)} placeholder="https://yourwebsite.com" />
+              <InputField label="Website / Blog" type="url" value={profile.online?.website} onChange={(v) => updateField("online", "website", v)} placeholder="https://yourwebsite.com" />
+              <InputField label="LeetCode URL" type="url" value={profile.online?.leetcodeUrl} onChange={(v) => updateField("online", "leetcodeUrl", v)} placeholder="https://leetcode.com/u/yourhandle" />
+              <InputField label="HackerRank URL" type="url" value={profile.online?.hackerrankUrl} onChange={(v) => updateField("online", "hackerrankUrl", v)} placeholder="https://hackerrank.com/profile/yourhandle" />
+              <InputField label="CodeChef URL" type="url" value={profile.online?.codechefUrl} onChange={(v) => updateField("online", "codechefUrl", v)} placeholder="https://codechef.com/users/yourhandle" />
+              <InputField label="Codeforces URL" type="url" value={profile.online?.codeforcesUrl} onChange={(v) => updateField("online", "codeforcesUrl", v)} placeholder="https://codeforces.com/profile/yourhandle" />
+              <InputField label="Kaggle URL" type="url" value={profile.online?.kaggleUrl} onChange={(v) => updateField("online", "kaggleUrl", v)} placeholder="https://kaggle.com/yourhandle" />
+              <InputField label="Stack Overflow URL" type="url" value={profile.online?.stackoverflowUrl} onChange={(v) => updateField("online", "stackoverflowUrl", v)} placeholder="https://stackoverflow.com/users/12345" />
             </div>
           )}
         </div>
