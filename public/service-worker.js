@@ -1,6 +1,46 @@
 // AutFill Service Worker
 // Coordinates multi-frame inspection, dynamic change notifications, and verified autofill.
 
+// Chrome gives no time limit on these calls, so one unresponsive frame could
+// leave the popup on "Inspecting..." forever.
+const INJECT_ALL_TIMEOUT_MS = 4000;
+const INJECT_TOP_TIMEOUT_MS = 5000;
+const INSPECT_TIMEOUT_MS = 10000;
+const EXECUTE_TIMEOUT_MS = 90000;
+
+function withTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function inject(tabId, allFrames) {
+  return withTimeout(
+    chrome.scripting.executeScript({
+      target: allFrames ? { tabId, allFrames: true } : { tabId },
+      files: ["content.js"],
+      // Do not wait for slow or never-finishing frames (ads, embeds) to load
+      injectImmediately: true,
+    }),
+    allFrames ? INJECT_ALL_TIMEOUT_MS : INJECT_TOP_TIMEOUT_MS,
+    "The page did not respond. Close any open popup on the page, reload it and try again."
+  );
+}
+
+async function injectContentScript(tabId) {
+  try {
+    const frames = await inject(tabId, true);
+    const ids = (frames || []).map((r) => r.frameId).filter((id) => typeof id === "number");
+    return ids.length ? [...new Set(ids)].sort((a, b) => a - b) : [0];
+  } catch (err) {
+    console.warn("[AutFill SW] allFrames injection fell back to top frame:", err?.message || err);
+    await inject(tabId, false);
+    return [0];
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // ── Inspect active tab across all accessible frames ───────────────────────
   if (message.type === "INSPECT_ACTIVE_TAB") {
@@ -17,41 +57,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         console.log(`[AutFill SW] INSPECT_ACTIVE_TAB tabId=${tab.id}`);
 
-        let frameIds = [0];
-        try {
-          const injectedFrames = await chrome.scripting.executeScript({
-            target: { tabId: tab.id, allFrames: true },
-            files: ["content.js"],
-          });
-          const discoveredIds = Array.isArray(injectedFrames)
-            ? injectedFrames.map((r) => r.frameId).filter((id) => typeof id === "number")
-            : [];
-          if (discoveredIds.length > 0) {
-            frameIds = [...new Set(discoveredIds)].sort((a, b) => a - b);
-          }
-        } catch (allFramesErr) {
-          console.warn(
-            "[AutFill SW] allFrames injection fell back to top frame:",
-            allFramesErr?.message || allFramesErr
-          );
-          await chrome.scripting.executeScript({
-            target: { tabId: tab.id },
-            files: ["content.js"],
-          });
-        }
+        const frameIds = await injectContentScript(tab.id);
 
         const combinedFields = [];
         const inaccessibleFrames = [];
         let pageMeta = { title: tab.title || "", url: tab.url || "" };
         let dynamicVersion = 0;
 
-        for (const frameId of frameIds) {
+        // Ask all frames at once, so slow frames do not add up
+        const replies = frameIds.map((frameId) => {
+          const reply = withTimeout(
+            chrome.tabs.sendMessage(tab.id, { type: "AUTFILL_INSPECT_PAGE", frameId }, { frameId }),
+            INSPECT_TIMEOUT_MS,
+            "Frame did not respond in time"
+          );
+          reply.catch(() => {}); // handled in the loop below
+          return reply;
+        });
+
+        for (const [position, frameId] of frameIds.entries()) {
           try {
-            const frameResult = await chrome.tabs.sendMessage(
-              tab.id,
-              { type: "AUTFILL_INSPECT_PAGE", frameId },
-              { frameId }
-            );
+            const frameResult = await replies[position];
+            if (frameId === 0 && frameResult?.error) throw new Error(frameResult.error);
             if (!frameResult || frameResult.error) continue;
 
             if (frameId === 0 && frameResult.page) {
@@ -77,6 +104,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               }
             }
           } catch (frameMsgErr) {
+            console.warn(`[AutFill SW] frame ${frameId} failed:`, frameMsgErr?.message || frameMsgErr);
+            // Without the main page there is nothing useful to report
+            if (frameId === 0) {
+              throw new Error("The page did not respond. Reload the page and try again.");
+            }
             inaccessibleFrames.push({
               frameId,
               reason: frameMsgErr?.message || "Frame did not respond to inspection",
@@ -142,29 +174,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         const targetFrames = [...byFrame.keys()];
-        try {
-          await chrome.scripting.executeScript({
-            target: { tabId: tab.id, allFrames: true },
-            files: ["content.js"],
-          });
-        } catch {
-          await chrome.scripting.executeScript({
-            target: { tabId: tab.id },
-            files: ["content.js"],
-          });
-        }
+        await injectContentScript(tab.id);
 
         const aggregatedResults = [];
         for (const frameId of targetFrames) {
           const frameMappings = byFrame.get(frameId);
           try {
-            const frameRes = await chrome.tabs.sendMessage(
-              tab.id,
-              {
-                type: "AUTFILL_EXECUTE",
-                data: { fieldMappings: frameMappings },
-              },
-              { frameId }
+            const frameRes = await withTimeout(
+              chrome.tabs.sendMessage(
+                tab.id,
+                { type: "AUTFILL_EXECUTE", data: { fieldMappings: frameMappings } },
+                { frameId }
+              ),
+              EXECUTE_TIMEOUT_MS,
+              "Filling timed out. Reload the page and try again."
             );
             const rawResults = Array.isArray(frameRes?.results) ? frameRes.results : [];
             for (const r of rawResults) {

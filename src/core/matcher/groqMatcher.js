@@ -1,13 +1,16 @@
 /**
- * AutFill Single-Request Groq Matcher Client
+ * AutFill Groq Matcher Client with a field-wise local cache
  *
- * Exact Workflow:
- * - Never performs local keyword/similarity matching.
- * - Dynamically retrieves profile field schema (paths/types/hasValue ONLY — ZERO values).
- * - Sends ALL non-sensitive detected website fields + complete profile schema in ONE Groq request.
- * - Never silently splits/batches if the form exceeds model limits; reports the limit error cleanly.
+ * Workflow:
+ * - Each field gets a fingerprint made ONLY from the input's own details
+ *   (label, placeholder, type, options ...). No website, URL or page path.
+ * - Same field on any site: the saved mapping is reused, no request at all.
+ * - New fields: sent together in ONE request to the server, which checks the
+ *   shared MongoDB cache first and asks Groq only for true misses.
+ * - "No match" answers are remembered for 7 days (or until the profile gains
+ *   new field paths).
+ * - Saved data holds fingerprints and profile PATHS only, never profile values.
  */
-
 import { API_ENDPOINTS } from "../../shared/constants/api.js";
 import { authorizedFetch } from "../../shared/utils/authFetch.js";
 import {
@@ -17,86 +20,180 @@ import {
   isSensitiveField,
 } from "./engine.js";
 
-const CACHE_TTL_MS = 10 * 60 * 1000;
+const STORE_KEY = "autfillFieldMappings";
+const STORE_VERSION = 3; // increase to ignore everything saved before
+const MAX_SAVED_MAPPINGS = 3000;
+const MAX_KEY_OPTIONS = 25; // longer option lists (countries, years) are ignored in the key
+const MIN_SAVE_CONFIDENCE = 0.75;
+const NO_MATCH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_SINGLE_REQUEST_PAYLOAD_CHARS = 95000;
-const memoryCache = new Map();
 
-function buildFormSignature(fields, profileSchema, pageMeta = {}) {
-  let pageOriginPath = "";
-  if (pageMeta?.url) {
-    try {
-      const u = new URL(pageMeta.url);
-      pageOriginPath = `${u.origin}${u.pathname}`;
-    } catch {
-      pageOriginPath = String(pageMeta.url).slice(0, 120);
-    }
+const memoryStore = {}; // used when chrome.storage is unavailable (tests)
+let writeQueue = Promise.resolve();
+
+const storageArea = () => (typeof chrome !== "undefined" ? chrome.storage?.local : null);
+
+async function readStore() {
+  const area = storageArea();
+  if (!area) return { ...memoryStore };
+  try {
+    const data = await area.get([STORE_KEY]);
+    return data?.[STORE_KEY] || {};
+  } catch (err) {
+    console.warn("[groqMatcher] Could not read saved mappings:", err?.message || err);
+    return {};
   }
-  const fSig = fields
-    .map((f) =>
-      [
-        f.websiteFieldId,
-        f.frameId ?? 0,
-        f.label,
-        f.name,
-        f.id,
-        f.type,
-        f.controlType,
-        f.autocomplete,
-        f.placeholder,
-        f.sectionTitle,
-        f.nearbyHeading,
-        Array.isArray(f.options)
-          ? f.options.map((o) => `${o?.value ?? ""}:${o?.label ?? ""}`).join(";")
-          : "",
-      ].join("|")
-    )
-    .join("||");
-  const pSig = profileSchema
-    .filter((p) => p.hasValue)
-    .map((p) => p.path)
-    .sort()
-    .join(",");
-  return `autfill-single-v1::${pageOriginPath}::${fSig}::${pSig}`;
 }
 
-async function getCachedMappings(signature) {
-  const mem = memoryCache.get(signature);
-  if (mem && Date.now() - mem.ts < CACHE_TTL_MS) return mem.mappings;
-  if (typeof chrome !== "undefined" && chrome.storage?.session) {
-    try {
-      const store = await chrome.storage.session.get(["groqMatchCache"]);
-      const entry = store?.groqMatchCache?.[signature];
-      if (entry && Date.now() - entry.ts < CACHE_TTL_MS) {
-        memoryCache.set(signature, entry);
-        return entry.mappings;
+// Writes run one at a time so parallel runs do not overwrite each other
+function updateStore(mutate) {
+  writeQueue = writeQueue
+    .then(async () => {
+      const store = await readStore();
+
+      // Drop entries saved by older versions (their keys were website-wise)
+      for (const k of Object.keys(store)) {
+        if (store[k]?.v !== STORE_VERSION) delete store[k];
       }
-    } catch {
-      // ignore
-    }
-  }
-  return null;
+
+      mutate(store);
+
+      const keys = Object.keys(store);
+      if (keys.length > MAX_SAVED_MAPPINGS) {
+        keys
+          .sort((x, y) => store[x].usedAt - store[y].usedAt)
+          .slice(0, keys.length - MAX_SAVED_MAPPINGS)
+          .forEach((k) => delete store[k]);
+      }
+
+      const area = storageArea();
+      if (area) {
+        await area.set({ [STORE_KEY]: store });
+      } else {
+        Object.keys(memoryStore).forEach((k) => delete memoryStore[k]);
+        Object.assign(memoryStore, store);
+      }
+    })
+    .catch((err) => {
+      console.warn("[groqMatcher] Could not save mappings:", err?.message || err);
+    });
+  return writeQueue;
 }
 
-async function setCachedMappings(signature, mappings) {
-  const entry = { ts: Date.now(), mappings };
-  memoryCache.set(signature, entry);
-  if (typeof chrome !== "undefined" && chrome.storage?.session) {
-    try {
-      const store = await chrome.storage.session.get(["groqMatchCache"]);
-      const prev = store?.groqMatchCache || {};
-      const keys = Object.keys(prev);
-      if (keys.length > 15) delete prev[keys[0]];
-      prev[signature] = entry;
-      await chrome.storage.session.set({ groqMatchCache: prev });
-    } catch {
-      // ignore
-    }
+/** Forget every saved mapping. (Mappings no longer belong to a site.) */
+export function clearSavedMappings() {
+  return updateStore((store) => {
+    for (const key of Object.keys(store)) delete store[key];
+  });
+}
+
+async function sha256(text) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Lowercase, remove *, :, ?, !, . noise and extra spaces. */
+const norm = (v) =>
+  String(v ?? "")
+    .toLowerCase()
+    .replace(/[*:?!.]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const hasLongOptions = (f) => (f.options || []).length > MAX_KEY_OPTIONS;
+
+const optionsPart = (f) =>
+  hasLongOptions(f)
+    ? ["long-list"] // countries, years: the list itself says nothing about meaning
+    : (f.options || []).map((o) => [norm(o?.label), norm(o?.value)]).sort();
+
+/**
+ * Field-wise fingerprint. Only the input's own details are used:
+ * no website, URL, path, id, page text or position. Case-insensitive.
+ */
+async function fingerprintFields(fields) {
+  const result = [];
+  for (const f of fields) {
+    const base = JSON.stringify([
+      STORE_VERSION,
+      norm(f.label), norm(f.questionText), norm(f.placeholder),
+      norm(f.type), norm(f.controlType), norm(f.autocomplete), norm(f.name),
+      norm(f.groupLabel), norm(f.fieldsetLegend),
+      optionsPart(f),
+    ]);
+    result.push({ field: f, key: await sha256(base) });
   }
+  return result;
+}
+
+const getWebsiteFieldId = (f) => f.websiteFieldId || `field_${f.index}`;
+
+// A saved mapping is only reused while every profile path in it still exists
+function restoreMapping(entry, field, validSchemaKeys, schemaId) {
+  if (entry?.noMatch) {
+    if (entry.schemaId !== schemaId || Date.now() - entry.savedAt > NO_MATCH_TTL_MS) return null;
+    return {
+      websiteFieldId: getWebsiteFieldId(field),
+      profileFields: [],
+      confidence: 0,
+      status: "unmatched",
+      reason: "No profile field matched earlier.",
+    };
+  }
+  if (!entry || !entry.profileFields?.every((p) => validSchemaKeys.has(p))) return null;
+
+  // Aliases must point at options that exist on THIS field
+  let optionAliases = entry.optionAliases;
+  if (optionAliases && field.options?.length) {
+    const available = new Set(field.options.flatMap((o) => [String(o.label), String(o.value)]));
+    optionAliases = Object.fromEntries(
+      Object.entries(optionAliases).filter(([, target]) => available.has(String(target)))
+    );
+  }
+  return {
+    websiteFieldId: getWebsiteFieldId(field),
+    profileFields: entry.profileFields,
+    operation: entry.operation,
+    separator: entry.separator,
+    confidence: entry.confidence,
+    status: "matched",
+    reason: "Reused saved mapping.",
+    ...(optionAliases && Object.keys(optionAliases).length ? { optionAliases } : {}),
+  };
+}
+
+function toStoredEntry(mapping, field, validSchemaKeys) {
+  const profileFields = Array.isArray(mapping?.profileFields)
+    ? mapping.profileFields
+    : mapping?.profileField
+    ? [mapping.profileField]
+    : [];
+  let confidence = Number(mapping?.confidence) || 0;
+  if (confidence > 1) confidence /= 100;
+  if (
+    profileFields.length === 0 ||
+    !profileFields.every((p) => validSchemaKeys.has(p)) ||
+    (mapping.status && mapping.status !== "matched") ||
+    confidence < MIN_SAVE_CONFIDENCE
+  ) {
+    return null; // unsure results are asked again next time
+  }
+  return {
+    v: STORE_VERSION,
+    profileFields,
+    operation: mapping.operation || "direct",
+    separator: mapping.separator,
+    confidence,
+    // aliases from a long option list would not fit another site's list
+    optionAliases: hasLongOptions(field) ? undefined : mapping.optionAliases,
+    usedAt: Date.now(),
+  };
 }
 
 /**
- * Send all detected form fields and the complete dynamic profile schema
- * in ONE SINGLE request to Groq via the authenticated backend.
+ * Match form fields: local field-wise cache first, then ONE request to the
+ * server (shared MongoDB cache, then Groq) for the rest.
+ * Pass { bypassCache: true } to ignore saved mappings and learn them again.
  */
 export async function matchFormWithGroq(
   detectedFields,
@@ -124,26 +221,60 @@ export async function matchFormWithGroq(
     };
   }
 
-  if (!accessToken) {
-    throw new Error("Authentication required before calling Groq matcher.");
-  }
+  const fingerprinted = await fingerprintFields(sendableFields);
+  await writeQueue;
+  const store = bypassCache ? {} : await readStore();
 
-  const signature = buildFormSignature(sendableFields, profileSchema, pageMeta);
-  if (!bypassCache) {
-    const cached = await getCachedMappings(signature);
-    if (cached) {
-      return {
-        fields: applyGroqMappings(fields, cached, profile, validSchemaKeys),
-        source: "cache",
-        profileSchema,
-        groqRequestCount: 0,
-      };
+  const schemaId = await sha256(profileSchema.map((p) => p.path).sort().join(","));
+
+  const savedMappings = [];
+  const usedKeys = [];
+  const unknown = [];
+  for (const item of fingerprinted) {
+    const entry = store[item.key];
+    const restored =
+      entry?.v === STORE_VERSION ? restoreMapping(entry, item.field, validSchemaKeys, schemaId) : null;
+    if (restored) {
+      savedMappings.push(restored);
+      usedKeys.push(item.key);
+    } else {
+      unknown.push(item);
     }
   }
 
-  const payloadFields = sendableFields.map((f) => {
+  if (usedKeys.length > 0) {
+    await updateStore((s) => {
+      for (const k of usedKeys) if (s[k]) s[k].usedAt = Date.now();
+    });
+  }
+
+  const buildResult = (aiMappings, extra) => ({
+    fields: applyGroqMappings(fields, [...savedMappings, ...aiMappings], profile, validSchemaKeys),
+    profileSchema,
+    savedCount: savedMappings.length,
+    requestedCount: unknown.length,
+    ...extra,
+  });
+
+  if (unknown.length === 0) {
+    console.log(`[groqMatcher] All ${savedMappings.length} fields reused from local cache. No request.`);
+    return buildResult([], { source: "cache", groqRequestCount: 0 });
+  }
+
+  // If the server cannot be reached, still fill what is already known
+  const fail = (message) => {
+    if (savedMappings.length === 0) throw new Error(message);
+    console.warn(`[groqMatcher] ${message} Using ${savedMappings.length} saved mappings only.`);
+    return buildResult([], { source: "cache", groqRequestCount: 0, warning: message });
+  };
+
+  if (!accessToken) {
+    return fail("Authentication required before calling the matcher.");
+  }
+
+  const payloadFields = unknown.map(({ field: f }) => {
     const out = {
-      websiteFieldId: f.websiteFieldId || `field_${f.index}`,
+      websiteFieldId: getWebsiteFieldId(f),
       label: f.label || "",
       type: f.type || "text",
     };
@@ -180,39 +311,57 @@ export async function matchFormWithGroq(
 
   // Never silently split or batch if the single request exceeds limits
   if (requestBody.length > MAX_SINGLE_REQUEST_PAYLOAD_CHARS) {
-    throw new Error(
-      `This form (${payloadFields.length} fields, ${requestBody.length} chars) exceeds the single-request Groq payload limit. Splitting into batches is disabled by design.`
+    return fail(
+      `This form (${payloadFields.length} new fields, ${requestBody.length} chars) exceeds the single-request payload limit. Splitting into batches is disabled by design.`
     );
   }
 
-  console.log(`[groqMatcher] Sending ONE Groq request with ${payloadFields.length} fields and ${profileSchema.length} schema keys`);
-  const res = await authorizedFetch(
-    API_ENDPOINTS.AI.MATCH_FIELDS,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: requestBody,
-    },
-    accessToken
+  console.log(
+    `[groqMatcher] Reusing ${savedMappings.length} local mappings; sending ONE request with ${payloadFields.length} fields`
   );
 
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(json?.message || `Groq matching request failed (HTTP ${res.status}).`);
+  let json;
+  try {
+    const res = await authorizedFetch(
+      API_ENDPOINTS.AI.MATCH_FIELDS,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: requestBody,
+      },
+      accessToken
+    );
+    json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return fail(json?.message || `Field matching request failed (HTTP ${res.status}).`);
+    }
+  } catch (err) {
+    return fail(err?.message || "Field matching request failed.");
   }
 
   const mappings = json?.data?.mappings;
   if (!Array.isArray(mappings)) {
-    throw new Error("Groq returned an invalid response structure.");
+    return fail("Matcher returned an invalid response structure.");
   }
 
-  await setCachedMappings(signature, mappings);
+  const byId = new Map(mappings.map((m) => [m.websiteFieldId, m]));
+  await updateStore((s) => {
+    for (const { field, key } of unknown) {
+      const answer = byId.get(getWebsiteFieldId(field));
+      const entry = toStoredEntry(answer, field, validSchemaKeys);
+      if (entry) {
+        s[key] = entry;
+      } else if (answer?.status === "unmatched" && !answer.profileFields?.length) {
+        s[key] = { v: STORE_VERSION, noMatch: true, schemaId, savedAt: Date.now(), usedAt: Date.now() };
+      } else if (bypassCache) {
+        delete s[key];
+      }
+    }
+  });
 
-  return {
-    fields: applyGroqMappings(fields, mappings, profile, validSchemaKeys),
+  return buildResult(mappings, {
     source: json?.data?.source || "groq",
     model: json?.data?.model,
-    profileSchema,
-    groqRequestCount: 1,
-  };
+    groqRequestCount: json?.data?.groqRequests ?? 0,
+  });
 }
