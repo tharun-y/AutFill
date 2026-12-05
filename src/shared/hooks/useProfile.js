@@ -366,34 +366,56 @@ export function useProfile(accessToken, userEmail = null) {
 
   const reencryptProfileWithNewPassword = useCallback(
     async (oldPassword, newPassword, tokenOverride = null) => {
+      console.log("[useProfile] Starting profile re-encryption...");
       const effectiveToken = tokenOverride || accessToken;
       let loaded = null;
+      let loadSource = null;
+      
+      // Try to load from local storage first
       try {
         loaded = await loadProfile(oldPassword, userEmail);
-      } catch {
+        loadSource = "local";
+        console.log("[useProfile] Loaded profile from local storage with old password");
+      } catch (err) {
+        console.warn("[useProfile] Could not load from local storage:", err.message);
         loaded = null;
       }
 
+      // If local load failed, try fetching from backend
       if (!loaded && effectiveToken) {
         try {
+          console.log("[useProfile] Attempting to fetch profile from backend...");
           const fetchRes = await authorizedFetch(`${API_BASE}/api/profile/fetch`, {}, effectiveToken);
           if (fetchRes.ok) {
             const payload = await fetchRes.json();
             if (payload?.data?.encryptedData) {
               loaded = await decryptProfile(payload.data.encryptedData, oldPassword);
+              loadSource = "backend";
+              console.log("[useProfile] Loaded profile from backend with old password");
             }
           }
-        } catch {
-          // Ignore if no cloud profile exists or cannot fetch
+        } catch (err) {
+          console.warn("[useProfile] Could not load from backend:", err.message);
         }
       }
 
-      const targetProfile = loaded || profile;
+      // If still no profile, check if one exists
       const meta = await getProfileMeta(userEmail);
-      if (!loaded && !meta.hasProfile && calculateProfileCompletion(targetProfile) === 0) {
+      if (!loaded && meta.hasProfile) {
+        // Profile exists but couldn't decrypt with old password
+        const error = new Error("Could not decrypt existing profile with the provided password. Re-encryption aborted to prevent data loss.");
+        console.error("[useProfile] Re-encryption failed:", error.message);
+        throw error;
+      }
+
+      // Use loaded profile or current in-memory state
+      const targetProfile = loaded || profile;
+      if (!loaded && calculateProfileCompletion(targetProfile) === 0) {
+        console.log("[useProfile] No profile to re-encrypt (empty profile)");
         return null;
       }
 
+      console.log(`[useProfile] Re-encrypting profile (source: ${loadSource || "memory"})...`);
       const withMeta = {
         ...targetProfile,
         version: (targetProfile.version || 0) + 1,
@@ -402,6 +424,7 @@ export function useProfile(accessToken, userEmail = null) {
       await saveProfile(withMeta, newPassword, userEmail);
       setProfile(withMeta);
       updateCompletion(withMeta);
+      console.log("[useProfile] Profile saved with new password locally");
 
       if (effectiveToken) {
         const encrypted = await getRawEncryptedProfile(userEmail);
