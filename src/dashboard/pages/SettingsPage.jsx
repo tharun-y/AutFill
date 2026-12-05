@@ -1,11 +1,7 @@
 import { useState } from "react";
-import { PasswordInput } from "../../shared/components/PasswordInput.jsx";
-import { PASSWORD_RULES } from "../../shared/constants/passwordRules.js";
 
 export function SettingsPage({
   user,
-  onLogout,
-  onChangePassword,
   onExportBackup,
   onDeleteProfile,
 }) {
@@ -13,48 +9,6 @@ export function SettingsPage({
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
-
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmNewPassword, setConfirmNewPassword] = useState("");
-  const [changingPw, setChangingPw] = useState(false);
-  const [pwMsg, setPwMsg] = useState("");
-  const [pwErr, setPwErr] = useState("");
-
-  async function handleChangePassword(e) {
-    e.preventDefault();
-    setPwMsg("");
-    setPwErr("");
-
-    if (!currentPassword) {
-      setPwErr("Please enter your current password.");
-      return;
-    }
-    const failedRule = PASSWORD_RULES.find((r) => !r.test(newPassword));
-    if (failedRule) {
-      setPwErr(`New password requirement not met: ${failedRule.label}.`);
-      return;
-    }
-    if (newPassword !== confirmNewPassword) {
-      setPwErr("New passwords do not match.");
-      return;
-    }
-
-    setChangingPw(true);
-    try {
-      await onChangePassword(currentPassword, newPassword);
-      console.log("[SettingsPage] Password changed and profile re-encrypted");
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmNewPassword("");
-      setPwMsg("Password updated everywhere (account and encrypted profile).");
-    } catch (err) {
-      console.error("[SettingsPage] Password change failed:", err?.message);
-      setPwErr(err.message || "Unable to update password.");
-    } finally {
-      setChangingPw(false);
-    }
-  }
 
   async function handleExport() {
     if (!onExportBackup) return;
@@ -108,85 +62,10 @@ export function SettingsPage({
             <span className="font-medium text-black">Email: </span>
             {user?.email}
           </div>
+          <p className="text-xs text-neutral-500 mt-2">
+            To change your password or logout, use the popup extension menu (click the extension icon).
+          </p>
         </div>
-
-        {onChangePassword && (
-          <div className="bg-white rounded-md border border-neutral-200 p-5">
-            <h2 className="text-sm font-semibold text-black mb-1">Change Password</h2>
-            <p className="text-xs text-neutral-600 mb-4">
-              Updates your account login password and automatically re-encrypts your saved profile everywhere.
-            </p>
-            <form onSubmit={handleChangePassword} noValidate className="space-y-3 max-w-sm">
-              <div>
-                <label className="block text-xs font-medium text-neutral-700 mb-1">
-                  Current Password
-                </label>
-                <PasswordInput
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="Enter current password"
-                  autoComplete="current-password"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-neutral-700 mb-1">
-                  New Password
-                </label>
-                <PasswordInput
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Create a strong password"
-                  autoComplete="new-password"
-                />
-                {newPassword.length > 0 && (
-                  <div className="mt-1.5 grid grid-cols-2 gap-1">
-                    {PASSWORD_RULES.map((rule) => {
-                      const passed = rule.test(newPassword);
-                      return (
-                        <div
-                          key={rule.label}
-                          className={`text-[11px] font-mono ${
-                            passed ? "text-black font-medium" : "text-neutral-400"
-                          }`}
-                        >
-                          {passed ? "[x]" : "[ ]"} {rule.label}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-neutral-700 mb-1">
-                  Confirm New Password
-                </label>
-                <PasswordInput
-                  value={confirmNewPassword}
-                  onChange={(e) => setConfirmNewPassword(e.target.value)}
-                  placeholder="Repeat new password"
-                  autoComplete="new-password"
-                />
-              </div>
-              {pwMsg && (
-                <div className="text-xs text-black bg-neutral-50 border border-neutral-300 px-3 py-2 rounded-md">
-                  {pwMsg}
-                </div>
-              )}
-              {pwErr && (
-                <div className="text-xs text-black bg-neutral-100 border border-black px-3 py-2 rounded-md">
-                  {pwErr}
-                </div>
-              )}
-              <button
-                type="submit"
-                disabled={changingPw}
-                className="bg-black text-white text-xs font-medium px-4 py-2 rounded-md hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
-              >
-                {changingPw ? "Updating..." : "Update Password"}
-              </button>
-            </form>
-          </div>
-        )}
 
         <div className="bg-white rounded-md border border-neutral-200 p-5">
           <h2 className="text-sm font-semibold text-black mb-2">Security</h2>
@@ -269,18 +148,6 @@ export function SettingsPage({
             )}
           </div>
         )}
-
-        <div className="bg-neutral-50 rounded-md border border-neutral-300 p-5">
-          <h2 className="text-sm font-semibold text-black mb-1">Session</h2>
-          <p className="text-xs text-neutral-600 mb-3">Sign out of your AutFill account on this device.</p>
-          <button
-            type="button"
-            onClick={onLogout}
-            className="bg-black text-white text-xs font-medium px-4 py-2 rounded-md hover:bg-neutral-800 transition-colors cursor-pointer"
-          >
-            Logout
-          </button>
-        </div>
       </div>
     </div>
   );

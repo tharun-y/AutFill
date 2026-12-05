@@ -5,7 +5,6 @@ import {
   INDIAN_COLLEGES,
   DEGREE_OPTIONS,
   getBranchOptions,
-  getSpecializationOptions,
   SCHOOL_BOARDS,
   STREAM_12TH_OPTIONS,
   YEAR_OPTIONS,
@@ -230,15 +229,12 @@ export function ProfilePage({
   unlockNotice = "",
   onClearNotice,
   onSessionUnlock,
-  onResetVaultAndStartFresh,
 }) {
   const [activeSection, setActiveSection] = useState("basic");
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
   const [pwError, setPwError] = useState("");
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [resetting, setResetting] = useState(false);
 
   function updateField(section, field, value) {
     setProfile((prev) => {
@@ -300,17 +296,12 @@ export function ProfilePage({
         field === "cgpa" || field === "percentage"
           ? applyGradeConversion(current, field, value)
           : { ...current, [field]: value };
-      if (field === "degree" || field === "department") {
+      if (field === "degree") {
         const next = { ...education[index] };
         const branches = getBranchOptions(next.degree);
-        if (field === "degree" && DEGREE_OPTIONS.includes(value)) {
+        if (DEGREE_OPTIONS.includes(value)) {
           if (!branches) next.department = "";
           else if (next.department && !branches.includes(next.department)) next.department = "";
-        }
-        const specs = getSpecializationOptions(next.degree, next.department);
-        if (next.specialization && (!specs || !specs.includes(next.specialization))) {
-          // keep manual entries unless the field disappears
-          if (!specs || DEGREE_OPTIONS.includes(next.degree)) next.specialization = "";
         }
         education[index] = next;
       }
@@ -368,21 +359,6 @@ export function ProfilePage({
     }
   }
 
-  async function handleResetVault() {
-    if (!onResetVaultAndStartFresh) return;
-    setResetting(true);
-    setPwError("");
-    try {
-      await onResetVaultAndStartFresh();
-      setConfirmReset(false);
-      setPasswordInput("");
-    } catch (err) {
-      setPwError(err.message || "Unable to reset vault.");
-    } finally {
-      setResetting(false);
-    }
-  }
-
   async function handleSave() {
     if (!encryptionPassword) {
       setSaveMsg("Session expired. Please unlock your profile or log in again.");
@@ -412,7 +388,7 @@ export function ProfilePage({
       <div className="p-8 max-w-md">
         <h1 className="text-2xl font-bold tracking-tight text-black mb-2">Profile Vault</h1>
         <p className="text-neutral-600 mb-6 text-sm">
-          Your profile is encrypted locally with AES-256-GCM. Enter your encryption password to unlock or create your profile.
+          Your profile is password-protected. Enter your password to unlock or create your profile.
         </p>
         {unlockNotice && (
           <div className="mb-4 text-xs text-black bg-neutral-50 border border-neutral-300 px-3 py-2.5 rounded-md">
@@ -422,7 +398,7 @@ export function ProfilePage({
         <form onSubmit={handleUnlock} className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-neutral-700 mb-1.5">
-              Encryption Password
+              Password
             </label>
             <PasswordInput
               value={passwordInput}
@@ -443,43 +419,8 @@ export function ProfilePage({
             >
               Unlock Profile
             </button>
-            {(unlockNotice || pwError) && onResetVaultAndStartFresh && !confirmReset && (
-              <button
-                type="button"
-                onClick={() => setConfirmReset(true)}
-                className="border border-black bg-white text-black text-sm font-medium px-4 py-2.5 rounded-md hover:bg-neutral-100 transition-colors cursor-pointer"
-              >
-                Create Fresh Profile
-              </button>
-            )}
           </div>
         </form>
-
-        {confirmReset && onResetVaultAndStartFresh && (
-          <div className="mt-5 p-4 border border-black bg-neutral-50 rounded-md space-y-2.5">
-            <p className="text-xs text-black font-medium">
-              Start a new profile protected with your current password? Your unreadable previous profile will be replaced.
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={resetting}
-                onClick={handleResetVault}
-                className="bg-black text-white text-xs font-medium px-3 py-1.5 rounded-md hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
-              >
-                {resetting ? "Resetting..." : "Confirm & Continue"}
-              </button>
-              <button
-                type="button"
-                disabled={resetting}
-                onClick={() => setConfirmReset(false)}
-                className="border border-neutral-300 bg-white text-black text-xs font-medium px-3 py-1.5 rounded-md hover:bg-neutral-100 cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     );
   }
@@ -532,6 +473,23 @@ export function ProfilePage({
               <InputField label="Full Name" value={profile.basic?.fullName} onChange={(v) => updateField("basic", "fullName", v)} placeholder="John M. Doe" />
               <InputField label="Username / Handle" value={profile.basic?.username} onChange={(v) => updateField("basic", "username", v)} placeholder="johndoe_dev" />
               <InputField label="Date of Birth" type="date" value={profile.basic?.dateOfBirth} onChange={(v) => updateField("basic", "dateOfBirth", v)} />
+              {profile.basic?.dateOfBirth && (
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1.5">Age</label>
+                  <div className="w-full px-3 py-2 text-sm bg-neutral-50 text-neutral-600 border border-neutral-300 rounded-md">
+                    {(() => {
+                      const today = new Date();
+                      const birthDate = new Date(profile.basic.dateOfBirth);
+                      let age = today.getFullYear() - birthDate.getFullYear();
+                      const monthDiff = today.getMonth() - birthDate.getMonth();
+                      if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
+                        age--;
+                      }
+                      return `${age} years`;
+                    })()}
+                  </div>
+                </div>
+              )}
               <SelectField
                 label="Gender"
                 value={profile.basic?.gender}
@@ -597,19 +555,62 @@ export function ProfilePage({
                   onChange={(v) => updateField("address", "permanentAddress", v)}
                   placeholder="Permanent or residential address"
                 />
+                <label className="flex items-center gap-2 mt-2 text-xs text-neutral-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={profile.address?.permanentAddress === profile.address?.fullAddress}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        updateField("address", "permanentAddress", profile.address?.fullAddress || "");
+                      }
+                    }}
+                    className="cursor-pointer"
+                  />
+                  Same as current address
+                </label>
               </div>
-              <InputField
-                label="Shipping / Delivery Address"
-                value={profile.address?.shippingAddress}
-                onChange={(v) => updateField("address", "shippingAddress", v)}
-                placeholder="Delivery address"
-              />
-              <InputField
-                label="Billing Address"
-                value={profile.address?.billingAddress}
-                onChange={(v) => updateField("address", "billingAddress", v)}
-                placeholder="Billing address"
-              />
+              <div>
+                <InputField
+                  label="Shipping / Delivery Address"
+                  value={profile.address?.shippingAddress}
+                  onChange={(v) => updateField("address", "shippingAddress", v)}
+                  placeholder="Delivery address"
+                />
+                <label className="flex items-center gap-2 mt-2 text-xs text-neutral-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={profile.address?.shippingAddress === (profile.address?.permanentAddress || profile.address?.fullAddress)}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        updateField("address", "shippingAddress", profile.address?.permanentAddress || profile.address?.fullAddress || "");
+                      }
+                    }}
+                    className="cursor-pointer"
+                  />
+                  Same as {profile.address?.permanentAddress ? "permanent" : "current"} address
+                </label>
+              </div>
+              <div>
+                <InputField
+                  label="Billing Address"
+                  value={profile.address?.billingAddress}
+                  onChange={(v) => updateField("address", "billingAddress", v)}
+                  placeholder="Billing address"
+                />
+                <label className="flex items-center gap-2 mt-2 text-xs text-neutral-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={profile.address?.billingAddress === profile.address?.shippingAddress}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        updateField("address", "billingAddress", profile.address?.shippingAddress || "");
+                      }
+                    }}
+                    className="cursor-pointer"
+                  />
+                  Same as shipping address
+                </label>
+              </div>
               <div className="col-span-2">
                 <InputField
                   label="Delivery Instructions (E-commerce / Courier)"
@@ -691,16 +692,6 @@ export function ProfilePage({
                           placeholder="Enter branch / department"
                         />
                       )}
-                      {getSpecializationOptions(edu.degree, edu.department) && (
-                        <SelectOrManualField
-                          key={`spec-${edu.degree}-${edu.department}`}
-                          label="Specialization (optional)"
-                          value={edu.specialization}
-                          onChange={(v) => updateEdu(i, "specialization", v)}
-                          options={getSpecializationOptions(edu.degree, edu.department)}
-                          placeholder="Enter specialization"
-                        />
-                      )}
                       <SelectOrManualField
                         label="Start Year"
                         value={edu.startYear}
@@ -718,13 +709,41 @@ export function ProfilePage({
                       <InputField label="CGPA" value={edu.cgpa} onChange={(v) => updateEdu(i, "cgpa", v)} placeholder="8.5" />
                       <InputField label="Percentage" value={edu.percentage} onChange={(v) => updateEdu(i, "percentage", v)} placeholder="85%" />
                       <InputField label="Roll No. / Registration ID / USN" value={edu.rollNumber} onChange={(v) => updateEdu(i, "rollNumber", v)} placeholder="e.g. 21BCS045" />
-                      <SelectOrManualField
-                        label="Active Backlogs"
-                        value={edu.activeBacklogs}
-                        onChange={(v) => updateEdu(i, "activeBacklogs", v)}
-                        options={BACKLOG_OPTIONS}
-                        placeholder="e.g. 0 or No"
-                      />
+                      <div>
+                        <label className="block text-xs font-medium text-neutral-700 mb-1.5">Active Backlogs</label>
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={edu.activeBacklogs || ""}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === "__other__") {
+                                updateEdu(i, "activeBacklogs", "");
+                              } else {
+                                updateEdu(i, "activeBacklogs", val);
+                              }
+                            }}
+                            className="flex-1 px-3 py-2 text-sm bg-white text-black border border-neutral-300 rounded-md focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
+                          >
+                            <option value="">Select...</option>
+                            {BACKLOG_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                            <option value="__other__">Other (Enter manually)</option>
+                          </select>
+                          <span className="text-sm font-medium text-neutral-600 whitespace-nowrap">backlogs</span>
+                        </div>
+                        {edu.activeBacklogs && !BACKLOG_OPTIONS.includes(edu.activeBacklogs) && (
+                          <input
+                            type="text"
+                            value={edu.activeBacklogs || ""}
+                            onChange={(e) => updateEdu(i, "activeBacklogs", e.target.value)}
+                            placeholder="e.g. 0"
+                            className="mt-2 w-full px-3 py-2 text-sm bg-white text-black border border-neutral-300 rounded-md focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
+                          />
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -755,11 +774,68 @@ export function ProfilePage({
                   { value: "internship", label: "Internship" },
                 ]}
               />
-              <SelectOrManualField label="Total Work Experience" value={profile.professional?.workExperience} onChange={(v) => updateField("professional", "workExperience", v)} options={EXPERIENCE_OPTIONS} placeholder="e.g. 2 years" />
-              <SelectOrManualField label="Relevant Experience" value={profile.professional?.relevantExperience} onChange={(v) => updateField("professional", "relevantExperience", v)} options={EXPERIENCE_OPTIONS} placeholder="e.g. 1.5 years" />
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">Total Work Experience</label>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={profile.professional?.workExperience || ""}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "__other__") {
+                        updateField("professional", "workExperience", "");
+                      } else {
+                        updateField("professional", "workExperience", val);
+                      }
+                    }}
+                    className="flex-1 px-3 py-2 text-sm bg-white text-black border border-neutral-300 rounded-md focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
+                  >
+                    <option value="">Select...</option>
+                    {EXPERIENCE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                    <option value="__other__">Other (Enter manually)</option>
+                  </select>
+                  <span className="text-sm font-medium text-neutral-600 whitespace-nowrap">years</span>
+                </div>
+                {profile.professional?.workExperience && !EXPERIENCE_OPTIONS.includes(profile.professional.workExperience) && (
+                  <input
+                    type="text"
+                    value={profile.professional?.workExperience || ""}
+                    onChange={(e) => updateField("professional", "workExperience", e.target.value)}
+                    placeholder="e.g. 2.5"
+                    className="mt-2 w-full px-3 py-2 text-sm bg-white text-black border border-neutral-300 rounded-md focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
+                  />
+                )}
+              </div>
               <SelectOrManualField label="Notice Period" value={profile.professional?.noticePeriod} onChange={(v) => updateField("professional", "noticePeriod", v)} options={NOTICE_PERIOD_OPTIONS} placeholder="e.g. Immediate or 30 Days" />
-              <InputField label="Current CTC / Salary" value={profile.professional?.currentCtc} onChange={(v) => updateField("professional", "currentCtc", v)} placeholder="e.g. 8 LPA / $85,000" />
-              <InputField label="Expected CTC / Salary" value={profile.professional?.expectedCtc} onChange={(v) => updateField("professional", "expectedCtc", v)} placeholder="e.g. 12 LPA / $105,000" />
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">Current CTC / Salary</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    value={profile.professional?.currentCtc || ""}
+                    onChange={(e) => updateField("professional", "currentCtc", e.target.value)}
+                    placeholder="e.g. 8"
+                    className="flex-1 px-3 py-2 text-sm bg-white text-black border border-neutral-300 rounded-md focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
+                  />
+                  <span className="text-sm font-medium text-neutral-600 whitespace-nowrap">LPA</span>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">Expected CTC / Salary</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    value={profile.professional?.expectedCtc || ""}
+                    onChange={(e) => updateField("professional", "expectedCtc", e.target.value)}
+                    placeholder="e.g. 12"
+                    className="flex-1 px-3 py-2 text-sm bg-white text-black border border-neutral-300 rounded-md focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
+                  />
+                  <span className="text-sm font-medium text-neutral-600 whitespace-nowrap">LPA</span>
+                </div>
+              </div>
               <SelectOrManualField label="Work Mode Preference" value={profile.professional?.workModePreference} onChange={(v) => updateField("professional", "workModePreference", v)} options={WORK_MODE_OPTIONS} placeholder="Remote / Hybrid / On-site" />
               <SelectOrManualField label="Willing to Relocate" value={profile.professional?.willingToRelocate} onChange={(v) => updateField("professional", "willingToRelocate", v)} options={RELOCATION_OPTIONS} placeholder="Yes / No" />
               <div className="col-span-2">

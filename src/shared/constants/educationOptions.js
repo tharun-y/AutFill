@@ -404,26 +404,28 @@ export const JOB_TITLE_OPTIONS = [
 ];
 
 export const EXPERIENCE_OPTIONS = [
-  "Fresher (0 years)",
-  "Less than 1 year",
-  "1 year",
-  "2 years",
-  "3 years",
-  "4 years",
-  "5 years",
-  "6–8 years",
-  "8–10 years",
-  "10+ years",
+  "0",
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "8",
+  "9",
+  "10",
+  "10+",
 ];
 
 export const NOTICE_PERIOD_OPTIONS = [
   "Immediate",
   "Serving Notice Period",
   "15 Days",
-  "30 Days (1 Month)",
+  "30 Days",
   "45 Days",
-  "60 Days (2 Months)",
-  "90 Days (3 Months)",
+  "60 Days",
+  "90 Days",
 ];
 
 export const WORK_MODE_OPTIONS = [
@@ -459,11 +461,12 @@ export const WORK_LOCATION_OPTIONS = [
 ];
 
 export const BACKLOG_OPTIONS = [
-  "0 (No Active Backlogs)",
-  "Yes",
-  "No",
+  "0",
   "1",
   "2",
+  "3",
+  "4",
+  "5",
 ];
 
 /* ---------- Degree-aware branch and specialization rules ---------- */

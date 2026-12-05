@@ -15,6 +15,7 @@ function App() {
     forgotPassword,
     validateResetToken,
     resetPassword,
+    changePassword,
     logout,
   } = useAuth();
 
@@ -58,6 +59,7 @@ function App() {
       accessToken={accessToken}
       onLogout={logout}
       onOpenDashboard={openDashboard}
+      onChangePassword={changePassword}
     />
   );
 }

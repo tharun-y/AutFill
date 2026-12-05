@@ -8,10 +8,11 @@ import {
 import { useProfile } from "../../shared/hooks/useProfile.js";
 import { PasswordInput } from "../../shared/components/PasswordInput.jsx";
 import { AutofillReviewPage } from "../pages/AutofillReviewPage.jsx";
+import { PopupSettings } from "./PopupSettings.jsx";
 
-export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
+export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChangePassword }) {
   const userEmail = user?.email || null;
-  const { profile, completion, unlockProfile } = useProfile(accessToken, userEmail);
+  const { profile, completion, unlockProfile, reencryptProfileWithNewPassword } = useProfile(accessToken, userEmail);
   const [loading, setLoading] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
   const [result, setResult] = useState(null);
@@ -25,6 +26,12 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
   const [reviewing, setReviewing] = useState(false);
   const [removedIndices, setRemovedIndices] = useState({});
   const [domUpdated, setDomUpdated] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+
+  async function handleChangePassword(currentPassword, newPassword) {
+    await onChangePassword(currentPassword, newPassword);
+    await reencryptProfileWithNewPassword(currentPassword, newPassword, accessToken);
+  }
 
   useEffect(() => {
     if (typeof chrome === "undefined" || !chrome.runtime?.onMessage) return;
@@ -43,22 +50,30 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
     async function initVault() {
       try {
         const meta = await getProfileMeta(userEmail);
-        setHasVault(!!meta.hasProfile);
+        const hasProfile = !!meta.hasProfile;
+        console.log(`[PopupMain] Vault check: hasProfile=${hasProfile} for user=${userEmail}`);
+        setHasVault(hasProfile);
 
         // Once unlocked for autofill during this browser session, keep it unlocked across tabs
-        if (meta.hasProfile && typeof chrome !== "undefined" && chrome.storage?.session) {
+        if (hasProfile && typeof chrome !== "undefined" && chrome.storage?.session) {
           const session = await chrome.storage.session.get(["autofillUnlocked"]);
           if (session.autofillUnlocked) {
             const secret = await loadSessionVaultSecret(userEmail);
             if (secret) {
-              const loaded = await unlockProfile(secret);
-              if (loaded) {
-                setUnlocked(true);
+              try {
+                const loaded = await unlockProfile(secret);
+                if (loaded) {
+                  console.log("[PopupMain] Auto-unlocked from session");
+                  setUnlocked(true);
+                }
+              } catch (err) {
+                console.warn("[PopupMain] Session auto-unlock failed:", err.message);
               }
             }
           }
         }
-      } catch {
+      } catch (err) {
+        console.warn("[PopupMain] Vault init error:", err);
         setHasVault(false);
       } finally {
         setCheckingVault(false);
@@ -181,6 +196,17 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
     return response.data;
   }
 
+  if (showSettings) {
+    return (
+      <PopupSettings
+        user={user}
+        onChangePassword={handleChangePassword}
+        onLogout={onLogout}
+        onBack={() => setShowSettings(false)}
+      />
+    );
+  }
+
   if (reviewing && result) {
     return (
       <div className="w-[380px] bg-white text-black">
@@ -222,6 +248,7 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
               type="button"
               onClick={handleLockAutofill}
               className="text-xs text-neutral-600 hover:text-black px-2 py-1 rounded-md hover:bg-neutral-100 transition-colors cursor-pointer"
+              title="Lock autofill"
             >
               Lock
             </button>
@@ -230,15 +257,17 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
             type="button"
             onClick={() => onOpenDashboard()}
             className="text-xs font-medium text-black border border-neutral-300 px-2.5 py-1 rounded-md hover:bg-neutral-100 transition-colors cursor-pointer"
+            title="Open full dashboard"
           >
             Dashboard
           </button>
           <button
             type="button"
-            onClick={onLogout}
+            onClick={() => setShowSettings(true)}
             className="text-xs text-neutral-600 hover:text-black px-2 py-1 rounded-md hover:bg-neutral-100 transition-colors cursor-pointer"
+            title="Settings"
           >
-            Logout
+            ⚙
           </button>
         </div>
       </div>
@@ -299,9 +328,9 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
             ) : (
               <>
                 <div>
-                  <div className="text-xs font-semibold text-black">No profile created yet</div>
+                  <div className="text-xs font-semibold text-black">Profile Locked or Not Created</div>
                   <p className="text-[11px] text-neutral-600 mt-0.5">
-                    Create your encrypted personal profile to start autofilling forms.
+                    Open Dashboard to unlock your existing profile or create a new one.
                   </p>
                 </div>
                 <button
@@ -309,7 +338,7 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard }) {
                   onClick={() => onOpenDashboard("profile")}
                   className="w-full py-2 bg-black text-white text-xs font-medium rounded-md hover:bg-neutral-800 cursor-pointer"
                 >
-                  Create Profile
+                  Open Dashboard
                 </button>
               </>
             )}

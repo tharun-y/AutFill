@@ -257,20 +257,18 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
 
   if (results) {
     const rawResults = results.results || [];
-    const verifiedItems = rawResults.filter((r) => r.verified);
-    const filledItems = rawResults.filter((r) => r.success && !r.verified);
-    const skippedItems = rawResults.filter((r) => r.status === "skipped");
-    const failedItems = rawResults.filter((r) => !r.success && r.status !== "skipped");
+    const filledItems = rawResults.filter((r) => r.success || r.verified); // Successfully filled (includes verified)
+    const failedItems = rawResults.filter((r) => !r.success && !r.verified && r.status !== "skipped");
 
     return (
       <div className="p-4 bg-white text-black space-y-3">
         <div className="text-center py-4 border border-neutral-200 rounded-md px-3">
           <div className="w-9 h-9 mx-auto mb-2 rounded-full bg-black text-white flex items-center justify-center font-bold text-xs">
-            {failedItems.length === 0 ? "OK" : "!"}
+            {failedItems.length === 0 ? "✓" : "!"}
           </div>
           <h2 className="text-sm font-semibold text-black">Autofill Summary</h2>
           <p className="text-xs text-neutral-600 mt-1">
-            {verifiedItems.length} verified, {filledItems.length} filled, {skippedItems.length} skipped, {failedItems.length} failed
+            {filledItems.length} filled{failedItems.length > 0 ? `, ${failedItems.length} failed` : ''}
           </p>
         </div>
 
@@ -336,7 +334,18 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
       )}
 
       <div className="max-h-72 overflow-y-auto space-y-1.5">
-        {fields.map((field) => {
+        {fields
+          .filter((field) => {
+            // Only show fields that have been successfully matched
+            const hasMatch = Boolean(
+              field.match?.profileKey ||
+                (Array.isArray(field.match?.profileFields) && field.match.profileFields.length > 0)
+            );
+            const hasValue = Boolean(hasMatch && field.match?.value);
+            // Show if it has a match and value, OR if it's a consent field
+            return hasValue || field.isConsent || field.match?.isConsent;
+          })
+          .map((field) => {
           const isMultiCombine =
             field.match?.operation === "concatenate" &&
             Array.isArray(field.match?.profileFields) &&

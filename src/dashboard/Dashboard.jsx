@@ -4,12 +4,10 @@ import { useProfile } from "../shared/hooks/useProfile.js";
 import { AuthFlow } from "../popup/components/AuthFlow.jsx";
 import { ProfilePage } from "./pages/ProfilePage.jsx";
 import { OverviewPage } from "./pages/OverviewPage.jsx";
-import { SettingsPage } from "./pages/SettingsPage.jsx";
 
 const NAV_ITEMS = [
   { id: "overview", label: "Overview" },
   { id: "profile", label: "Profile" },
-  { id: "settings", label: "Settings" },
 ];
 
 function AuthenticatedDashboard({
@@ -17,8 +15,6 @@ function AuthenticatedDashboard({
   accessToken,
   sessionPassword,
   cacheSessionSecret,
-  changePassword,
-  logout,
 }) {
   const {
     profile,
@@ -28,9 +24,6 @@ function AuthenticatedDashboard({
     lastSyncedAt,
     unlockProfile,
     saveProfileData,
-    reencryptProfileWithNewPassword,
-    deleteProfileData,
-    exportEncryptedBackup,
   } = useProfile(accessToken, user.email);
   const [currentPage, setCurrentPage] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -107,13 +100,9 @@ function AuthenticatedDashboard({
 
         <div className="p-4 border-t border-neutral-200 space-y-2.5">
           <div className="text-xs text-neutral-600 truncate">{user.email}</div>
-          <button
-            type="button"
-            onClick={logout}
-            className="w-full text-left px-3 py-2 rounded-md text-xs font-medium text-black border border-neutral-300 bg-white hover:bg-neutral-100 transition-colors cursor-pointer"
-          >
-            Logout
-          </button>
+          <p className="text-[10px] text-neutral-500">
+            For password change and logout, use the extension popup (click the extension icon)
+          </p>
         </div>
       </aside>
 
@@ -127,6 +116,14 @@ function AuthenticatedDashboard({
             syncStatus={syncStatus}
             lastSyncedAt={lastSyncedAt}
             onNavigate={setCurrentPage}
+            unlocked={unlocked}
+            unlockProfile={unlockProfile}
+            sessionPassword={sessionPassword}
+            setEncryptionPassword={setEncryptionPassword}
+            setUnlocked={setUnlocked}
+            unlockNotice={unlockNotice}
+            onClearNotice={() => setUnlockNotice("")}
+            cacheSessionSecret={cacheSessionSecret}
           />
         )}
         {currentPage === "profile" && (
@@ -143,34 +140,6 @@ function AuthenticatedDashboard({
             unlockNotice={unlockNotice}
             onClearNotice={() => setUnlockNotice("")}
             onSessionUnlock={(pw) => cacheSessionSecret(pw, user.email)}
-            onResetVaultAndStartFresh={async () => {
-              await deleteProfileData();
-              setUnlockNotice("");
-              if (sessionPassword) {
-                setEncryptionPassword(sessionPassword);
-                setUnlocked(true);
-              } else {
-                setUnlocked(false);
-              }
-            }}
-          />
-        )}
-        {currentPage === "settings" && (
-          <SettingsPage
-            user={user}
-            onLogout={logout}
-            onChangePassword={async (currentPw, newPw) => {
-              const authRes = await changePassword(currentPw, newPw);
-              await reencryptProfileWithNewPassword(currentPw, newPw, authRes?.accessToken);
-              setEncryptionPassword(newPw);
-              setUnlockNotice("");
-            }}
-            onExportBackup={exportEncryptedBackup}
-            onDeleteProfile={async () => {
-              await deleteProfileData();
-              setUnlocked(false);
-              setUnlockNotice("");
-            }}
           />
         )}
       </main>
@@ -192,8 +161,6 @@ export function Dashboard() {
     forgotPassword,
     validateResetToken,
     resetPassword,
-    changePassword,
-    logout,
   } = useAuth();
 
   if (authLoading) {
@@ -229,8 +196,6 @@ export function Dashboard() {
       accessToken={accessToken}
       sessionPassword={sessionPassword}
       cacheSessionSecret={cacheSessionSecret}
-      changePassword={changePassword}
-      logout={logout}
     />
   );
 }
