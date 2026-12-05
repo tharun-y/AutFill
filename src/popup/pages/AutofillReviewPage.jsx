@@ -86,9 +86,8 @@ export function AutofillReviewPage({ matchedFields, profile, accessToken, onExec
         !field.isConsent &&
         !field.match?.isConsent &&
         field.match?.profileKey &&
-        field.match?.confidence === "high" &&
-        !field.match?.requiresConfirmation &&
-        !field.match?.ambiguous &&
+        (field.match?.confidence === "high" || field.match?.confidence === "medium") &&
+        field.match?.score >= 75 &&
         field.match?.value
       ) {
         init[field.index] = true;

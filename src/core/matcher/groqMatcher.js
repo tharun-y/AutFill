@@ -21,7 +21,7 @@ import {
 } from "./engine.js";
 
 const STORE_KEY = "autfillFieldMappings";
-const STORE_VERSION = 3; // increase to ignore everything saved before
+const STORE_VERSION = 4; // increase to ignore everything saved before
 const MAX_SAVED_MAPPINGS = 3000;
 const MAX_KEY_OPTIONS = 25; // longer option lists (countries, years) are ignored in the key
 const MIN_SAVE_CONFIDENCE = 0.75;
@@ -96,8 +96,7 @@ async function sha256(text) {
 const norm = (v) =>
   String(v ?? "")
     .toLowerCase()
-    .replace(/[*:?!.]+/g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/[^\p{L}\p{M}\p{N}+#]+/gu, " ")
     .trim();
 
 const hasLongOptions = (f) => (f.options || []).length > MAX_KEY_OPTIONS;
@@ -116,9 +115,10 @@ async function fingerprintFields(fields) {
   for (const f of fields) {
     const base = JSON.stringify([
       STORE_VERSION,
-      norm(f.label), norm(f.questionText), norm(f.placeholder),
-      norm(f.type), norm(f.controlType), norm(f.autocomplete), norm(f.name),
-      norm(f.groupLabel), norm(f.fieldsetLegend),
+      norm(f.name),
+      norm(f.type),
+      norm(f.controlType || f.type),
+      norm(f.questionText || f.label),
       optionsPart(f),
     ]);
     result.push({ field: f, key: await sha256(base) });
@@ -248,8 +248,8 @@ export async function matchFormWithGroq(
     });
   }
 
-  const buildResult = (aiMappings, extra) => ({
-    fields: applyGroqMappings(fields, [...savedMappings, ...aiMappings], profile, validSchemaKeys),
+  const buildResult = (aiMappings, mongoMappings, extra) => ({
+    fields: applyGroqMappings(fields, [...savedMappings, ...mongoMappings, ...aiMappings], profile, validSchemaKeys),
     profileSchema,
     savedCount: savedMappings.length,
     requestedCount: unknown.length,
@@ -258,14 +258,14 @@ export async function matchFormWithGroq(
 
   if (unknown.length === 0) {
     console.log(`[groqMatcher] All ${savedMappings.length} fields reused from local cache. No request.`);
-    return buildResult([], { source: "cache", groqRequestCount: 0 });
+    return buildResult([], [], { source: "cache", groqRequestCount: 0 });
   }
 
   // If the server cannot be reached, still fill what is already known
   const fail = (message) => {
     if (savedMappings.length === 0) throw new Error(message);
     console.warn(`[groqMatcher] ${message} Using ${savedMappings.length} saved mappings only.`);
-    return buildResult([], { source: "cache", groqRequestCount: 0, warning: message });
+    return buildResult([], [], { source: "cache", groqRequestCount: 0, warning: message });
   };
 
   if (!accessToken) {
@@ -317,7 +317,7 @@ export async function matchFormWithGroq(
   }
 
   console.log(
-    `[groqMatcher] Reusing ${savedMappings.length} local mappings; sending ONE request with ${payloadFields.length} fields`
+    `[groqMatcher] Reusing ${savedMappings.length} local mappings; sending ONE request with ${payloadFields.length} unknown fields to backend (which checks MongoDB first, then Groq only for true misses)`
   );
 
   let json;
@@ -344,7 +344,23 @@ export async function matchFormWithGroq(
     return fail("Matcher returned an invalid response structure.");
   }
 
+  // Separate MongoDB cache hits from Groq responses
+  const mongoMappings = [];
+  const groqMappings = [];
   const byId = new Map(mappings.map((m) => [m.websiteFieldId, m]));
+  
+  for (const { field } of unknown) {
+    const answer = byId.get(getWebsiteFieldId(field));
+    if (answer) {
+      // Check if this came from MongoDB cache (backend sets source or we can infer from reason)
+      if (answer.reason && answer.reason.includes("Reused shared mapping")) {
+        mongoMappings.push(answer);
+      } else {
+        groqMappings.push(answer);
+      }
+    }
+  }
+
   await updateStore((s) => {
     for (const { field, key } of unknown) {
       const answer = byId.get(getWebsiteFieldId(field));
@@ -359,9 +375,16 @@ export async function matchFormWithGroq(
     }
   });
 
-  return buildResult(mappings, {
-    source: json?.data?.source || "groq",
+  const responseSource = json?.data?.source || "groq";
+  const actualGroqRequests = json?.data?.groqRequests ?? (responseSource === "mongodb" ? 0 : 1);
+  
+  console.log(
+    `[groqMatcher] Response breakdown: local_cache=${savedMappings.length}, mongodb_cache=${mongoMappings.length}, groq_new=${groqMappings.length}, total_groq_requests=${actualGroqRequests}`
+  );
+
+  return buildResult(groqMappings, mongoMappings, {
+    source: responseSource,
     model: json?.data?.model,
-    groqRequestCount: json?.data?.groqRequests ?? 0,
+    groqRequestCount: actualGroqRequests,
   });
 }

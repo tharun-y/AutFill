@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const FieldMapping = require('../models/FieldMapping');
 
-const CACHE_VERSION = 3; // increase to ignore everything saved before
+const CACHE_VERSION = 4; // increase to ignore everything saved before
 const MIN_CONFIDENCE = 0.75;
 const MAX_KEY_OPTIONS = 25; // longer option lists (countries, years) are ignored in the key
 const DAY = 24 * 60 * 60 * 1000;
@@ -38,12 +38,11 @@ const STANDARD_SCHEMA = Object.entries(SECTIONS)
 
 const STANDARD_PATHS = new Set(STANDARD_SCHEMA.map((s) => s.path));
 
-/** Lowercase, remove *, :, ?, !, . noise and extra spaces. */
+/** Lowercase; treat symbols such as * ✱ : ? as spaces (keeps + and #). */
 const n = (v) =>
   String(v ?? '')
     .toLowerCase()
-    .replace(/[*:?!.]+/g, ' ')
-    .replace(/\s+/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}+#]+/gu, ' ')
     .trim();
 
 const hasLongOptions = (f) => (f.options || []).length > MAX_KEY_OPTIONS;
@@ -63,9 +62,10 @@ function fingerprint(f) {
     .update(
       JSON.stringify([
         CACHE_VERSION,
-        n(f.label), n(f.questionText), n(f.placeholder),
-        n(f.type), n(f.controlType), n(f.autocomplete), n(f.name),
-        n(f.groupLabel), n(f.fieldsetLegend),
+        n(f.name),
+        n(f.type),
+        n(f.controlType || f.type),
+        n(f.questionText || f.label),
         optionsPart(f),
       ])
     )

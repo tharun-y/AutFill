@@ -385,7 +385,7 @@ async function matchFieldsBatch(req, res) {
     const { cached, missing } = await fieldCache.lookup(safeFields, hasCustomFields);
 
     if (missing.length === 0) {
-      console.log(`[ai] All ${cached.length} fields served from MongoDB. No Groq request.`);
+      console.log(`[ai] All ${cached.length} fields served from MongoDB cache. No Groq request.`);
       return success(res, {
         mappings: [...cached, ...sensitiveMappings],
         source: 'mongodb',
@@ -395,6 +395,27 @@ async function matchFieldsBatch(req, res) {
 
     const groqApiKey = process.env.GROQ_API_KEY;
     if (!groqApiKey || groqApiKey === 'your-groq-api-key-optional') {
+      // If we have some cached results but no Groq API key, return what we have
+      if (cached.length > 0) {
+        console.log(`[ai] ${cached.length} fields from MongoDB, ${missing.length} unknown (no Groq API key).`);
+        return success(res, {
+          mappings: [
+            ...cached,
+            ...missing.map((m) => ({
+              websiteFieldId: m.field.websiteFieldId,
+              profileFields: [],
+              profileField: null,
+              operation: 'direct',
+              confidence: 0,
+              reason: 'GROQ_API_KEY is not configured on the backend.',
+              status: 'unmatched',
+            })),
+            ...sensitiveMappings,
+          ],
+          source: 'mongodb',
+          groqRequests: 0,
+        });
+      }
       return error(res, 'GROQ_API_KEY is not configured on the backend.', 503);
     }
 
@@ -415,6 +436,8 @@ async function matchFieldsBatch(req, res) {
     }
 
     const model = process.env.GROQ_MODEL || DEFAULT_GROQ_MODEL;
+    console.log(`[ai] Sending ${askFields.length} truly unknown fields to Groq (${cached.length} already in MongoDB cache)`);
+    
     const rawContent = await callGroqWithRetry(groqApiKey, {
       model,
       messages: [
@@ -441,14 +464,14 @@ async function matchFieldsBatch(req, res) {
     await fieldCache.save(missing, validated, hasCustomFields);
 
     console.log(
-      `[ai] Single Groq match (${model}): cached=${cached.length}, asked=${askFields.length}, matched=${
+      `[ai] Single Groq match (${model}): mongodb_cached=${cached.length}, groq_asked=${askFields.length}, groq_matched=${
         validated.filter((m) => m.profileFields.length > 0).length
       }`
     );
 
     return success(res, {
       mappings: [...cached, ...validated, ...sensitiveMappings],
-      source: 'groq',
+      source: cached.length > 0 ? 'hybrid' : 'groq',
       model,
       groqRequests: 1,
     });

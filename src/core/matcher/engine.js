@@ -9,9 +9,9 @@
  */
 
 export const CONFIDENCE = {
-  HIGH: "high",     // >= 0.90
-  MEDIUM: "medium", // 0.75 - 0.89
-  LOW: "low",       // < 0.75
+  HIGH: "high",     // >= 0.75
+  MEDIUM: "medium", // 0.60 - 0.74
+  LOW: "low",       // < 0.60
 };
 
 export const SUPPORTED_OPERATIONS = new Set([
@@ -60,8 +60,8 @@ const SENSITIVE_PATTERNS = [
 
 export function categorizeConfidence(score) {
   const n = Number(score) || 0;
-  if (n >= 0.9) return CONFIDENCE.HIGH;
-  if (n >= 0.75) return CONFIDENCE.MEDIUM;
+  if (n >= 0.75) return CONFIDENCE.HIGH;
+  if (n >= 0.6) return CONFIDENCE.MEDIUM;
   return CONFIDENCE.LOW;
 }
 
