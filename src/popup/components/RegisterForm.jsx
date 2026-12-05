@@ -66,6 +66,16 @@ export function RegisterForm({ onRegister, onVerificationRequired, onSwitchToLog
       <div className="mb-4">
         <h2 className="text-sm font-semibold text-black">Create account</h2>
         <p className="text-xs text-neutral-500 mt-0.5">Your password also protects your local encrypted vault</p>
+        <div className="mt-2 text-xs text-blue-700 bg-blue-50 border border-blue-200 px-3 py-2 rounded-md">
+          💡 <strong>Tip:</strong> Use Dashboard for easier registration (won't close when switching tabs)
+          <button
+            type="button"
+            onClick={() => window.open(chrome.runtime.getURL('dashboard.html'), '_blank')}
+            className="block mt-1.5 text-blue-700 underline hover:text-blue-900 font-medium"
+          >
+            Open Dashboard to Register
+          </button>
+        </div>
       </div>
 
       <form onSubmit={handleSubmit} noValidate className="space-y-3.5">

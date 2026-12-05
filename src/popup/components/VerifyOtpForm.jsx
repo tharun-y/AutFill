@@ -92,6 +92,16 @@ export function VerifyOtpForm({
         <p className="text-xs text-neutral-500 mt-0.5">
           Enter the 6-digit code sent to your inbox (expires in 10 minutes).
         </p>
+        <div className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-md">
+          ⚠️ <strong>Note:</strong> Popup closes when switching tabs. If you need to check your email, use Dashboard instead:
+          <button
+            type="button"
+            onClick={() => window.open(chrome.runtime.getURL('dashboard.html'), '_blank')}
+            className="block mt-1.5 text-amber-700 underline hover:text-amber-900 font-medium"
+          >
+            Open Dashboard
+          </button>
+        </div>
       </div>
 
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
