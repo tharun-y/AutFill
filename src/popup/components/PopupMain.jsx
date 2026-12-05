@@ -37,6 +37,8 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChan
     if (userEmail) {
       try {
         await saveSessionVaultSecret(newPassword, userEmail);
+        // If dashboard is open in another tab, it will auto-unlock with new password on next load
+        // For popup, session is updated and profile can be unlocked immediately
       } catch {
         // Non-fatal - profile is still re-encrypted
       }

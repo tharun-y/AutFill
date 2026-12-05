@@ -54,7 +54,7 @@ function AuthenticatedDashboard({
           console.warn("[Dashboard] Auto-unlock failed:", err?.message || "decrypt error");
           setUnlocked(false);
           setUnlockNotice(
-            "Could not unlock your existing profile with your current login password (for example, after a password reset). Enter your previous encryption password below to unlock it."
+            "Could not auto-unlock. If you just changed your password, enter your NEW password below."
           );
         }
       }
