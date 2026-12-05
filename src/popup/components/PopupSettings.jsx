@@ -37,9 +37,10 @@ export function PopupSettings({ user, onChangePassword, onLogout, onBack }) {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmNewPassword("");
-      setMessage("Password updated! Reload Dashboard if open.");
+      setMessage("Password updated successfully! Profile re-encrypted.");
       setTimeout(() => setMessage(""), 4000);
     } catch (err) {
+      console.error("[PopupSettings] Password change error:", err);
       setError(err.message || "Failed to update password.");
     } finally {
       setChanging(false);

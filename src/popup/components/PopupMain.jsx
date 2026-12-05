@@ -29,27 +29,37 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChan
   const [showSettings, setShowSettings] = useState(false);
 
   async function handleChangePassword(currentPassword, newPassword) {
-    // Change account password on backend
-    await onChangePassword(currentPassword, newPassword);
-    // Re-encrypt profile with new password
-    await reencryptProfileWithNewPassword(currentPassword, newPassword, accessToken);
+    // Change account password on backend - returns NEW tokens
+    const authResult = await onChangePassword(currentPassword, newPassword);
+    const newAccessToken = authResult?.accessToken;
+    
+    console.log("[PopupMain] Password changed, re-encrypting profile with new password");
+    
+    // Re-encrypt profile with new password using NEW access token
+    await reencryptProfileWithNewPassword(currentPassword, newPassword, newAccessToken || accessToken);
+    
     // Update session vault secret to new password
     if (userEmail) {
       try {
         await saveSessionVaultSecret(newPassword, userEmail);
+        await chrome.storage.session.set({ autofillUnlocked: true });
+        
         // Force re-unlock with new password to ensure state is synced
         try {
           const reloaded = await unlockProfile(newPassword);
           if (reloaded) {
             setUnlocked(true);
             setHasVault(true);
-            console.log("[PopupMain] Re-unlocked with new password after change");
+            console.log("[PopupMain] Successfully re-unlocked with new password");
           }
         } catch (err) {
-          console.warn("[PopupMain] Could not re-unlock after password change:", err.message);
+          console.error("[PopupMain] Failed to re-unlock after password change:", err.message);
+          // This is critical - profile might be in inconsistent state
+          throw new Error("Profile re-encryption may have failed. Please try changing password again.");
         }
-      } catch {
-        // Non-fatal - profile is still re-encrypted
+      } catch (err) {
+        console.error("[PopupMain] Password change failed:", err);
+        throw err;
       }
     }
   }
