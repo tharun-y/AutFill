@@ -55,6 +55,9 @@ export function ForgotPasswordForm({
         <p className="text-xs text-neutral-500 mt-0.5">
           Enter your registered email and we&apos;ll send a single-use password reset link.
         </p>
+        <div className="mt-3 text-xs text-neutral-700 bg-blue-50 border border-blue-200 px-3 py-2 rounded-md">
+          ⚠️ Important: Open the reset link on <strong>this PC/laptop</strong> to reset your password.
+        </div>
       </div>
 
       <form onSubmit={handleSubmit} noValidate className="space-y-4">

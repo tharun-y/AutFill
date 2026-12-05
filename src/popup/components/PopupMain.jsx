@@ -29,8 +29,18 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChan
   const [showSettings, setShowSettings] = useState(false);
 
   async function handleChangePassword(currentPassword, newPassword) {
+    // Change account password on backend
     await onChangePassword(currentPassword, newPassword);
+    // Re-encrypt profile with new password
     await reencryptProfileWithNewPassword(currentPassword, newPassword, accessToken);
+    // Update session vault secret to new password
+    if (userEmail) {
+      try {
+        await saveSessionVaultSecret(newPassword, userEmail);
+      } catch {
+        // Non-fatal - profile is still re-encrypted
+      }
+    }
   }
 
   useEffect(() => {
