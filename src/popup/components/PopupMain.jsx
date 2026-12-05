@@ -37,8 +37,17 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChan
     if (userEmail) {
       try {
         await saveSessionVaultSecret(newPassword, userEmail);
-        // If dashboard is open in another tab, it will auto-unlock with new password on next load
-        // For popup, session is updated and profile can be unlocked immediately
+        // Force re-unlock with new password to ensure state is synced
+        try {
+          const reloaded = await unlockProfile(newPassword);
+          if (reloaded) {
+            setUnlocked(true);
+            setHasVault(true);
+            console.log("[PopupMain] Re-unlocked with new password after change");
+          }
+        } catch (err) {
+          console.warn("[PopupMain] Could not re-unlock after password change:", err.message);
+        }
       } catch {
         // Non-fatal - profile is still re-encrypted
       }
