@@ -36,11 +36,19 @@ import { refreshAccessTokenSingleFlight } from "../../src/shared/utils/authFetch
 import {
   saveProfile,
   loadProfile,
+  getRawEncryptedProfile,
+  saveRawEncryptedProfile,
   saveSessionVaultSecret,
   loadSessionVaultSecret,
   clearSessionVaultSecret,
+  savePendingAuthSecret,
+  loadPendingAuthSecret,
+  clearPendingAuthSecret,
+  recoverEnvelopeWithDeviceKey,
+  getVaultRecoveryKey,
   setVaultMemoryStoreForTesting,
 } from "../../src/core/storage/vault.js";
+import { decryptProfile, isEnvelopePayload } from "../../src/core/storage/crypto.js";
 const { validate } = require("../../backend/src/middleware/validate.js");
 const bcrypt = require("../../backend/node_modules/bcryptjs");
 
@@ -484,6 +492,36 @@ describe("Email Verification & Password Reset Flows", () => {
     assert.equal(await loadSessionVaultSecret(email, mockStorage), null);
     assert.equal(mockStorage.sessionData.autofillUnlocked, undefined);
     assert.equal(mockStorage.sessionData.vaultSession, undefined);
+
+    // 5. Pending auth upgrade secret stays separate from autofillUnlocked / vaultSession
+    await savePendingAuthSecret(newPassword, email, mockStorage);
+    assert.equal(await loadPendingAuthSecret(email, mockStorage), newPassword);
+    assert.equal(mockStorage.sessionData.autofillUnlocked, undefined);
+    assert.equal(mockStorage.sessionData.vaultSession, undefined);
+    await clearPendingAuthSecret(email, mockStorage);
+    assert.equal(await loadPendingAuthSecret(email, mockStorage), null);
+
+    // 6. Zero-knowledge Envelope v2: Recovery Key & Device-Key post-reset auto-recovery
+    const rawEnvelope = await getRawEncryptedProfile(email);
+    assert.equal(isEnvelopePayload(rawEnvelope), true);
+    const recoveryKey = await getVaultRecoveryKey(newPassword, email);
+    assert.match(recoveryKey, /^AFREC-[A-F0-9]{4}(?:-[A-F0-9]{4}){7}$/);
+
+    // Unlocking via Recovery Key succeeds without password
+    const recDecrypted = await decryptProfile(rawEnvelope, recoveryKey);
+    assert.equal(recDecrypted.basic.firstName, "Tarun");
+
+    // Simulate Forgot Password -> Email Reset -> New Password (never entering old password again)
+    const afterResetPassword = "ResetPass!2026";
+    const recovered = await recoverEnvelopeWithDeviceKey(rawEnvelope, afterResetPassword, email);
+    assert.ok(recovered?.rewrappedBlob);
+    assert.equal(recovered.profileData.basic.firstName, "Tarun");
+    await saveRawEncryptedProfile(recovered.rewrappedBlob, 3, email, 3);
+
+    const loadedAfterReset = await loadProfile(afterResetPassword, email);
+    assert.equal(loadedAfterReset.basic.firstName, "Tarun");
+    await assert.rejects(() => loadProfile(newPassword, email));
+    assert.equal(await getVaultRecoveryKey(afterResetPassword, email), recoveryKey);
 
     delete globalThis.chrome;
     setVaultMemoryStoreForTesting(null);

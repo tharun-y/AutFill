@@ -14,7 +14,9 @@ function AuthenticatedDashboard({
   user,
   accessToken,
   sessionPassword,
+  loginPassword,
   cacheSessionSecret,
+  clearPendingUpgradeSecret,
 }) {
   const {
     profile,
@@ -25,6 +27,7 @@ function AuthenticatedDashboard({
     unlockProfile,
     saveProfileData,
     reencryptProfileWithNewPassword,
+    getRecoveryKey,
   } = useProfile(accessToken, user.email);
   const [currentPage, setCurrentPage] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -167,13 +170,17 @@ function AuthenticatedDashboard({
             unlocked={unlocked}
             unlockProfile={unlockProfile}
             sessionPassword={sessionPassword}
+            loginPassword={loginPassword}
+            encryptionPassword={encryptionPassword}
             setEncryptionPassword={setEncryptionPassword}
             setUnlocked={setUnlocked}
             unlockNotice={unlockNotice}
             onClearNotice={() => setUnlockNotice("")}
             cacheSessionSecret={cacheSessionSecret}
+            clearPendingUpgradeSecret={clearPendingUpgradeSecret}
             reencryptProfileWithNewPassword={reencryptProfileWithNewPassword}
             saveProfileData={saveProfileData}
+            getRecoveryKey={getRecoveryKey}
           />
         )}
         {currentPage === "profile" && (
@@ -186,10 +193,12 @@ function AuthenticatedDashboard({
             encryptionPassword={encryptionPassword}
             setEncryptionPassword={setEncryptionPassword}
             sessionPassword={sessionPassword}
+            loginPassword={loginPassword}
             unlocked={unlocked}
             setUnlocked={setUnlocked}
             unlockNotice={unlockNotice}
             onClearNotice={() => setUnlockNotice("")}
+            clearPendingUpgradeSecret={clearPendingUpgradeSecret}
             onSessionUnlock={(pw) => cacheSessionSecret(pw, user.email)}
           />
         )}
@@ -204,7 +213,9 @@ export function Dashboard() {
     loading: authLoading,
     accessToken,
     sessionPassword,
+    loginPassword,
     cacheSessionSecret,
+    clearPendingUpgradeSecret,
     login,
     register,
     verifyEmail,
@@ -246,7 +257,9 @@ export function Dashboard() {
       user={user}
       accessToken={accessToken}
       sessionPassword={sessionPassword}
+      loginPassword={loginPassword}
       cacheSessionSecret={cacheSessionSecret}
+      clearPendingUpgradeSecret={clearPendingUpgradeSecret}
     />
   );
 }

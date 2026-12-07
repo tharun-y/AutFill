@@ -9,6 +9,12 @@
 import {
   encryptProfile,
   decryptProfile,
+  isEnvelopePayload,
+  inspectEnvelopeWithSecret,
+  decryptProfileWithRawDek,
+  rewrapEnvelopePassword,
+  wrapDekWithDeviceKey,
+  unwrapDekWithDeviceKey,
   generateSessionWrapKey,
   wrapSessionSecret,
   unwrapSessionSecret,
@@ -133,11 +139,32 @@ async function dbDelete(key) {
  * @param {string} password
  * @param {string|null} [owner=null]
  */
-export async function saveProfile(profile, password, owner = null) {
-  const encrypted = await encryptProfile(profile, password);
+export async function saveProfile(profile, password, owner = null, options = {}) {
+  let envelopeOptions = { ...options };
+  if (!envelopeOptions.dekBytes && !envelopeOptions.recoveryKey) {
+    try {
+      const existingRaw = await dbGet(scopedKey("profile", owner));
+      if (existingRaw && isEnvelopePayload(existingRaw)) {
+        const info = await inspectEnvelopeWithSecret(existingRaw, password).catch(() => null);
+        if (info?.dekBytes) {
+          envelopeOptions = {
+            ...envelopeOptions,
+            dekBytes: info.dekBytes,
+            recoveryKey: info.recoveryKey,
+            keyId: info.keyId,
+          };
+        }
+      }
+    } catch {
+      // Fall back to fresh DEK/recovery key when previous blob isn't readable with this password
+    }
+  }
+
+  const encrypted = await encryptProfile(profile, password, envelopeOptions);
   await dbPut(scopedKey("profile", owner), encrypted);
   await dbPut(scopedKey("profileVersion", owner), profile.version || 1);
   await dbPut(scopedKey("profileLastModified", owner), Date.now());
+  await saveDeviceRecoveryForEnvelope(encrypted, password, owner).catch(() => {});
   console.log(`[vault] Saved encrypted profile version=${profile.version || 1} hasOwner=${Boolean(owner)}`);
 }
 
@@ -156,8 +183,76 @@ export async function loadProfile(password, owner = null) {
     return null;
   }
   const decrypted = await decryptProfile(encrypted, password);
+  if (isEnvelopePayload(encrypted)) {
+    await saveDeviceRecoveryForEnvelope(encrypted, password, norm).catch(() => {});
+  }
   console.log(`[vault] Decrypted local profile version=${decrypted?.version || 1}`);
   return decrypted;
+}
+
+/**
+ * Cache a device-bound wrapped copy of the vault's 256-bit DEK using a non-extractable
+ * AES-GCM CryptoKey stored exclusively in IndexedDB. Enables seamless re-wrapping after
+ * an email password reset on the same browser once authenticated with the new password.
+ */
+export async function saveDeviceRecoveryForEnvelope(encryptedBlob, secret, owner = null) {
+  if (!encryptedBlob || !secret || !isEnvelopePayload(encryptedBlob)) return false;
+  const norm = normalizeOwner(owner);
+  const info = await inspectEnvelopeWithSecret(encryptedBlob, secret).catch(() => null);
+  if (!info?.dekBytes) return false;
+
+  const existing = await dbGet(scopedKey("deviceWrappedDek", norm));
+  if (existing?.keyId && info.keyId && existing.keyId === info.keyId && existing.iv && existing.data) {
+    const existingKey = await dbGet(scopedKey("deviceWrapKey", norm));
+    if (existingKey) return true;
+  }
+
+  const deviceKey = await generateSessionWrapKey();
+  const wrapped = await wrapDekWithDeviceKey(info.dekBytes, deviceKey);
+  await dbPut(scopedKey("deviceWrapKey", norm), deviceKey);
+  await dbPut(scopedKey("deviceWrappedDek", norm), {
+    ...wrapped,
+    keyId: info.keyId || null,
+  });
+  return true;
+}
+
+/**
+ * Recover and decrypt an Envelope v2 vault on a trusted device using the non-extractable
+ * device key, then immediately re-wrap it with `newPassword`.
+ * Callers MUST verify the user has authenticated with `newPassword` before invoking this.
+ */
+export async function recoverEnvelopeWithDeviceKey(encryptedBlob, newPassword, owner = null) {
+  if (!encryptedBlob || !newPassword || !isEnvelopePayload(encryptedBlob)) return null;
+  const norm = normalizeOwner(owner);
+  const deviceKey = await dbGet(scopedKey("deviceWrapKey", norm));
+  const wrapped = await dbGet(scopedKey("deviceWrappedDek", norm));
+  if (!deviceKey || !wrapped?.iv || !wrapped?.data) return null;
+
+  const parsed = JSON.parse(encryptedBlob);
+  if (wrapped.keyId && parsed.keyId && wrapped.keyId !== parsed.keyId) {
+    return null;
+  }
+
+  const rawDek = await unwrapDekWithDeviceKey(wrapped, deviceKey);
+  const profileData = await decryptProfileWithRawDek(encryptedBlob, rawDek);
+  const rewrappedBlob = await rewrapEnvelopePassword(encryptedBlob, rawDek, newPassword);
+  return {
+    profileData,
+    rewrappedBlob,
+    rawDek,
+  };
+}
+
+/**
+ * Return the vault's zero-knowledge recovery key when unlocked with `secret`.
+ */
+export async function getVaultRecoveryKey(secret, owner = null) {
+  if (!secret) return null;
+  const encrypted = await dbGet(scopedKey("profile", owner));
+  if (!encrypted || !isEnvelopePayload(encrypted)) return null;
+  const info = await inspectEnvelopeWithSecret(encrypted, secret).catch(() => null);
+  return info?.recoveryKey || null;
 }
 
 /**
@@ -230,6 +325,9 @@ export async function clearVault(owner = null) {
   await dbDelete(scopedKey("profileLastModified", norm));
   await dbDelete(scopedKey("profileServerVersion", norm));
   await dbDelete(scopedKey("sessionWrapKey", norm));
+  await dbDelete(scopedKey("pendingAuthWrapKey", norm));
+  await dbDelete(scopedKey("deviceWrapKey", norm));
+  await dbDelete(scopedKey("deviceWrappedDek", norm));
   console.log(`[vault] Cleared local vault (hasOwner=${Boolean(norm)})`);
 }
 
@@ -312,6 +410,68 @@ export async function clearSessionVaultSecret(owner = null, storageOverride = nu
 }
 
 /**
+ * Store a wrapped copy of the active login password strictly for upgrading an older
+ * vault (e.g., after Forgot Password -> Reset Password) on the next explicit unlock.
+ * Separate from vaultSession/autofillUnlocked so storing it NEVER unlocks the vault.
+ */
+export async function savePendingAuthSecret(secret, owner = null, storageOverride = null) {
+  const storage = storageOverride || (typeof chrome !== "undefined" ? chrome.storage : null);
+  if (!secret || !storage?.session) return;
+
+  const norm = normalizeOwner(owner);
+  const wrapKey = await generateSessionWrapKey();
+  const wrapped = await wrapSessionSecret(secret, wrapKey);
+
+  await dbPut(scopedKey("pendingAuthWrapKey", norm), wrapKey);
+  await storage.session.set({
+    vaultPendingAuth: {
+      ...wrapped,
+      owner: norm,
+    },
+  });
+}
+
+/**
+ * Unwrap the active login password (if stored) for one-time vault re-encryption on unlock.
+ */
+export async function loadPendingAuthSecret(owner = null, storageOverride = null) {
+  const storage = storageOverride || (typeof chrome !== "undefined" ? chrome.storage : null);
+  if (!storage?.session) return null;
+
+  const session = await storage.session.get(["vaultPendingAuth"]);
+  const pending = session?.vaultPendingAuth;
+  if (!pending?.iv || !pending?.data) return null;
+
+  const norm = normalizeOwner(owner);
+  if (norm && pending.owner && pending.owner !== norm) {
+    return null;
+  }
+
+  const keyOwner = pending.owner || norm;
+  const wrapKey = await dbGet(scopedKey("pendingAuthWrapKey", keyOwner));
+  if (!wrapKey) return null;
+
+  try {
+    return await unwrapSessionSecret(pending, wrapKey);
+  } catch {
+    await clearPendingAuthSecret(keyOwner, storage);
+    return null;
+  }
+}
+
+/**
+ * Clear the wrapped pending auth upgrade secret.
+ */
+export async function clearPendingAuthSecret(owner = null, storageOverride = null) {
+  const storage = storageOverride || (typeof chrome !== "undefined" ? chrome.storage : null);
+  const norm = normalizeOwner(owner);
+  await dbDelete(scopedKey("pendingAuthWrapKey", norm));
+  if (storage?.session) {
+    await storage.session.remove(["vaultPendingAuth"]);
+  }
+}
+
+/**
  * Save auth token (access token) to chrome.storage.session.
  */
 export async function saveSession(accessToken, refreshToken) {
@@ -344,6 +504,7 @@ export async function clearSession() {
     await chrome.storage.session.remove([
       "accessToken",
       "vaultSession",
+      "vaultPendingAuth",
       "vaultPassword",
       "autofillUnlocked",
     ]);

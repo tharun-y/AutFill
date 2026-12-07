@@ -1,10 +1,12 @@
 import { useState } from "react";
 
-export function OverviewPage({ user, profile, completion, syncStatus, lastSyncedAt, onNavigate, unlocked, unlockProfile, sessionPassword, setEncryptionPassword, setUnlocked, unlockNotice, onClearNotice, cacheSessionSecret, reencryptProfileWithNewPassword, saveProfileData }) {
+export function OverviewPage({ user, profile, completion, syncStatus, lastSyncedAt, onNavigate, unlocked, unlockProfile, sessionPassword, loginPassword = null, encryptionPassword = null, setEncryptionPassword, setUnlocked, unlockNotice, onClearNotice, cacheSessionSecret, clearPendingUpgradeSecret, reencryptProfileWithNewPassword, saveProfileData, getRecoveryKey }) {
   const [passwordInput, setPasswordInput] = useState("");
   const [pwError, setPwError] = useState("");
   const [unlocking, setUnlocking] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [recoveryKeyText, setRecoveryKeyText] = useState("");
+  const [recoveryCopied, setRecoveryCopied] = useState(false);
 
   async function handleUnlock(e) {
     e.preventDefault();
@@ -15,18 +17,20 @@ export function OverviewPage({ user, profile, completion, syncStatus, lastSynced
     }
     setUnlocking(true);
     try {
-      const loaded = await unlockProfile(passwordInput);
+      const upgradeTarget = loginPassword || sessionPassword;
+      const loaded = await unlockProfile(passwordInput, { verifiedAuthPassword: upgradeTarget });
       let activePassword = passwordInput;
 
-      // Immediately re-encrypt with current login password if unlocked with an older password
-      if (loaded && sessionPassword && passwordInput !== sessionPassword) {
+      // If unlocked using a Recovery Key or previous password while logged in with a new password,
+      // re-wrap the vault with the current login password so future logins match seamlessly.
+      if (loaded && !loaded._recoveredFromDevice && upgradeTarget && passwordInput !== upgradeTarget) {
         try {
           if (reencryptProfileWithNewPassword) {
-            await reencryptProfileWithNewPassword(passwordInput, sessionPassword, null, loaded);
-            activePassword = sessionPassword;
+            await reencryptProfileWithNewPassword(passwordInput, upgradeTarget, null, loaded);
+            activePassword = upgradeTarget;
           } else if (saveProfileData) {
-            await saveProfileData(loaded, sessionPassword);
-            activePassword = sessionPassword;
+            await saveProfileData(loaded, upgradeTarget);
+            activePassword = upgradeTarget;
           }
         } catch (reencErr) {
           console.warn("[OverviewPage] Re-encryption with current login password failed:", reencErr?.message);
@@ -34,18 +38,44 @@ export function OverviewPage({ user, profile, completion, syncStatus, lastSynced
         }
       }
 
+      await clearPendingUpgradeSecret?.();
       if (cacheSessionSecret) {
         await cacheSessionSecret(activePassword, user.email);
       }
       onClearNotice?.();
       setEncryptionPassword(activePassword);
+      setRecoveryKeyText("");
+      setRecoveryCopied(false);
       setUnlocked(true);
       setPasswordInput("");
     } catch {
-      setPwError("Wrong password. Please try again.");
+      setPwError(
+        "Wrong password. If you reset your password from another browser, enter your Recovery Key or previous password once."
+      );
     } finally {
       setUnlocking(false);
     }
+  }
+
+  async function handleRevealRecoveryKey() {
+    if (recoveryKeyText) {
+      setRecoveryKeyText("");
+      setRecoveryCopied(false);
+      return;
+    }
+    const secret = encryptionPassword || sessionPassword;
+    if (!getRecoveryKey || !secret) return;
+    const key = await getRecoveryKey(secret);
+    if (key) {
+      setRecoveryKeyText(key);
+    }
+  }
+
+  async function handleCopyRecoveryKey() {
+    if (!recoveryKeyText) return;
+    await navigator.clipboard?.writeText(recoveryKeyText).catch(() => {});
+    setRecoveryCopied(true);
+    setTimeout(() => setRecoveryCopied(false), 2000);
   }
 
   if (!unlocked) {
@@ -197,6 +227,42 @@ export function OverviewPage({ user, profile, completion, syncStatus, lastSynced
           Manage Profile
         </button>
       </div>
+
+      {getRecoveryKey && (
+        <div className="mt-4 bg-white rounded-md p-5 border border-neutral-200">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-black">Zero-Knowledge Recovery Key</h2>
+              <p className="text-xs text-neutral-600 mt-1">
+                Your profile automatically recovers on this browser after a password reset. Save this key to recover on a new device.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {recoveryKeyText && (
+                <button
+                  type="button"
+                  onClick={handleCopyRecoveryKey}
+                  className="bg-white text-black border border-neutral-300 text-xs font-medium px-3 py-2 rounded-md hover:bg-neutral-100 cursor-pointer"
+                >
+                  {recoveryCopied ? "Copied" : "Copy"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleRevealRecoveryKey}
+                className="bg-black text-white text-xs font-medium px-3.5 py-2 rounded-md hover:bg-neutral-800 cursor-pointer"
+              >
+                {recoveryKeyText ? "Hide Key" : "Show Recovery Key"}
+              </button>
+            </div>
+          </div>
+          {recoveryKeyText && (
+            <div className="mt-3 p-3 bg-neutral-50 border border-neutral-300 rounded-md font-mono text-xs text-black break-all select-all">
+              {recoveryKeyText}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

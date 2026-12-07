@@ -7,6 +7,9 @@ function App() {
   const {
     user,
     accessToken,
+    sessionPassword,
+    loginPassword,
+    clearPendingUpgradeSecret,
     loading,
     login,
     register,
@@ -57,6 +60,9 @@ function App() {
       key={user.email}
       user={user}
       accessToken={accessToken}
+      sessionPassword={sessionPassword}
+      loginPassword={loginPassword}
+      onClearPendingUpgrade={clearPendingUpgradeSecret}
       onLogout={logout}
       onOpenDashboard={openDashboard}
       onChangePassword={changePassword}

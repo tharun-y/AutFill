@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react";
 import { matchFormWithGroq } from "../../core/matcher/groqMatcher.js";
 import {
+  clearPendingAuthSecret,
   clearSessionVaultSecret,
   getProfileMeta,
+  loadPendingAuthSecret,
   loadSessionVaultSecret,
   saveSessionVaultSecret,
 } from "../../core/storage/vault.js";
@@ -11,7 +13,16 @@ import { PasswordInput } from "../../shared/components/PasswordInput.jsx";
 import { AutofillReviewPage } from "../pages/AutofillReviewPage.jsx";
 import { PopupSettings } from "./PopupSettings.jsx";
 
-export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChangePassword }) {
+export function PopupMain({
+  user,
+  accessToken,
+  sessionPassword = null,
+  loginPassword = null,
+  onClearPendingUpgrade,
+  onLogout,
+  onOpenDashboard,
+  onChangePassword,
+}) {
   const userEmail = user?.email || null;
   const { profile, completion, unlockProfile, reencryptProfileWithNewPassword } = useProfile(accessToken, userEmail);
   const [loading, setLoading] = useState(false);
@@ -38,7 +49,7 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChan
     const meta = await getProfileMeta(userEmail);
     let decryptedForReencrypt = unlocked ? profile : null;
 
-    if (!decryptedForReencrypt && meta.hasProfile) {
+    if (!decryptedForReencrypt && (meta.hasProfile || accessToken)) {
       try {
         decryptedForReencrypt = await unlockProfile(currentPassword);
       } catch (err) {
@@ -56,8 +67,9 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChan
     console.log("[PopupMain] ✓ Account password updated on backend");
 
     // Step 3: Re-encrypt existing local/cloud vault with NEW password (if one exists)
+    let reencrypted = null;
     try {
-      const reencrypted = await reencryptProfileWithNewPassword(
+      reencrypted = await reencryptProfileWithNewPassword(
         currentPassword,
         newPassword,
         newAccessToken || accessToken,
@@ -79,12 +91,20 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChan
     // Step 4: Ensure session secret matches NEW password
     if (userEmail && typeof chrome !== "undefined" && chrome.storage?.session) {
       try {
+        await clearPendingAuthSecret(userEmail);
+        await onClearPendingUpgrade?.();
         await saveSessionVaultSecret(newPassword, userEmail);
-        await chrome.storage.session.set({ autofillUnlocked: Boolean(decryptedForReencrypt || meta.hasProfile) });
+        await chrome.storage.session.set({ autofillUnlocked: Boolean(decryptedForReencrypt || meta.hasProfile || reencrypted) });
         console.log("[PopupMain] ✓ Session vault secret synced to new password");
       } catch (err) {
         console.warn("[PopupMain] Session secret sync warning:", err?.message || err);
       }
+    }
+
+    if (reencrypted && reencrypted._synced === false) {
+      throw new Error(
+        "Login password & local profile updated, but cloud sync is pending (server/network error). Open Dashboard and click Save once connected."
+      );
     }
   }
 
@@ -157,14 +177,30 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChan
     setUnlockError("");
     setUnlocking(true);
     try {
-      const loaded = await unlockProfile(vaultPassword);
+      const verifiedAuthPassword =
+        loginPassword || sessionPassword || (await loadPendingAuthSecret(userEmail));
+      const loaded = await unlockProfile(vaultPassword, { verifiedAuthPassword });
       if (!loaded) {
         setUnlockError("No saved profile found. Open Dashboard to add your details first.");
         return;
       }
+
+      let activePassword = vaultPassword;
+      if (!loaded._recoveredFromDevice && verifiedAuthPassword && vaultPassword !== verifiedAuthPassword) {
+        try {
+          await reencryptProfileWithNewPassword(vaultPassword, verifiedAuthPassword, accessToken, loaded);
+          activePassword = verifiedAuthPassword;
+        } catch (reencErr) {
+          console.warn("[PopupMain] Vault upgrade to current login password failed:", reencErr?.message);
+        }
+      }
+
+      await clearPendingAuthSecret(userEmail).catch(() => {});
+      await onClearPendingUpgrade?.();
+
       if (typeof chrome !== "undefined" && chrome.storage?.session) {
         try {
-          await saveSessionVaultSecret(vaultPassword, userEmail);
+          await saveSessionVaultSecret(activePassword, userEmail);
           await chrome.storage.session.set({ autofillUnlocked: true });
         } catch {
           // Non-fatal
@@ -177,7 +213,7 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChan
       setUnlockError(
         err?.message && !/OperationError/i.test(err.message)
           ? err.message
-          : "Wrong encryption password."
+          : "Wrong password. If you reset your password on a different browser, enter your Recovery Key or previous password once."
       );
     } finally {
       setUnlocking(false);

@@ -225,10 +225,12 @@ export function ProfilePage({
   encryptionPassword,
   setEncryptionPassword,
   sessionPassword = null,
+  loginPassword = null,
   unlocked,
   setUnlocked,
   unlockNotice = "",
   onClearNotice,
+  clearPendingUpgradeSecret,
   onSessionUnlock,
 }) {
   const [activeSection, setActiveSection] = useState("basic");
@@ -332,19 +334,22 @@ export function ProfilePage({
       return;
     }
     try {
-      const loaded = unlockProfile ? await unlockProfile(passwordInput) : null;
+      const upgradeTarget = loginPassword || sessionPassword;
+      const loaded = unlockProfile
+        ? await unlockProfile(passwordInput, { verifiedAuthPassword: upgradeTarget })
+        : null;
       let activePassword = passwordInput;
 
-      // If user unlocked an older vault with a previous password while logged in with a new password,
-      // re-encrypt it with their current login password so future logins auto-unlock seamlessly.
-      if (loaded && sessionPassword && passwordInput !== sessionPassword) {
+      // If user unlocked using a Recovery Key or previous password while logged in with a new password,
+      // re-encrypt it with their current login password so future logins unlock seamlessly.
+      if (loaded && !loaded._recoveredFromDevice && upgradeTarget && passwordInput !== upgradeTarget) {
         try {
           if (reencryptProfileWithNewPassword) {
-            await reencryptProfileWithNewPassword(passwordInput, sessionPassword, null, loaded);
+            await reencryptProfileWithNewPassword(passwordInput, upgradeTarget, null, loaded);
           } else if (saveProfileData) {
-            await saveProfileData(loaded, sessionPassword);
+            await saveProfileData(loaded, upgradeTarget);
           }
-          activePassword = sessionPassword;
+          activePassword = upgradeTarget;
           setSaveMsg("Profile re-encrypted with your current login password.");
           setTimeout(() => setSaveMsg(""), 4000);
         } catch {
@@ -352,6 +357,7 @@ export function ProfilePage({
         }
       }
 
+      await clearPendingUpgradeSecret?.();
       if (onSessionUnlock) {
         await onSessionUnlock(activePassword);
       }
@@ -360,12 +366,14 @@ export function ProfilePage({
       setUnlocked(true);
       setPasswordInput("");
     } catch {
-      setPwError("Wrong password or corrupt data.");
+      setPwError(
+        "Wrong password or corrupt data. If you recently reset your password, enter your previous password once to unlock and upgrade your vault."
+      );
     }
   }
 
   async function handleSave() {
-    const activeSavePassword = sessionPassword || encryptionPassword;
+    const activeSavePassword = encryptionPassword || sessionPassword || loginPassword;
     if (!activeSavePassword) {
       setSaveMsg("Session expired. Please unlock your profile or log in again.");
       return;

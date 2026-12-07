@@ -5,6 +5,9 @@ import {
   saveSessionVaultSecret,
   loadSessionVaultSecret,
   clearSessionVaultSecret,
+  savePendingAuthSecret,
+  loadPendingAuthSecret,
+  clearPendingAuthSecret,
 } from "../../core/storage/vault.js";
 
 function extractErrorMessage(data, fallback) {
@@ -39,6 +42,7 @@ export function useAuth() {
   const [loading, setLoading] = useState(true);
   const [accessToken, setAccessToken] = useState(null);
   const [sessionPassword, setSessionPassword] = useState(null);
+  const [loginPassword, setLoginPassword] = useState(null);
 
   const persistAuthSession = useCallback(
     async (authData, password = null, { cacheVaultSecret = false } = {}) => {
@@ -49,6 +53,13 @@ export function useAuth() {
           await chrome.storage.session.remove(["autofillUnlocked"]).catch(() => {});
           await clearSessionVaultSecret(authData.user?.email).catch(() => {});
         }
+      }
+      if (password && !cacheVaultSecret) {
+        setLoginPassword(password);
+        await savePendingAuthSecret(password, authData.user?.email).catch(() => {});
+      } else {
+        setLoginPassword(null);
+        await clearPendingAuthSecret(authData.user?.email).catch(() => {});
       }
       if (cacheVaultSecret && password) {
         setSessionPassword(password);
@@ -72,9 +83,12 @@ export function useAuth() {
   const cacheSessionSecret = useCallback(
     async (password, ownerEmail = null) => {
       if (!password) return;
+      const targetEmail = ownerEmail || user?.email;
       setSessionPassword(password);
+      setLoginPassword(null);
       try {
-        await saveSessionVaultSecret(password, ownerEmail || user?.email);
+        await clearPendingAuthSecret(targetEmail);
+        await saveSessionVaultSecret(password, targetEmail);
         if (typeof chrome !== "undefined" && chrome.storage?.session) {
           await chrome.storage.session.set({ autofillUnlocked: true });
         }
@@ -84,6 +98,11 @@ export function useAuth() {
     },
     [user]
   );
+
+  const clearPendingUpgradeSecret = useCallback(async () => {
+    setLoginPassword(null);
+    await clearPendingAuthSecret(user?.email).catch(() => {});
+  }, [user]);
 
   const fetchMe = useCallback(async (token) => {
     try {
@@ -131,6 +150,8 @@ export function useAuth() {
           } else {
             setSessionPassword(null);
           }
+          const pendingSecret = await loadPendingAuthSecret(loadedUser?.email);
+          setLoginPassword(pendingSecret || null);
           console.log(`[useAuth] Session loaded authenticated=${Boolean(loadedUser)} unlocked=${Boolean(secret)}`);
         }
       } catch (err) {
@@ -153,11 +174,28 @@ export function useAuth() {
         if (!nextToken) {
           setUser(null);
           setSessionPassword(null);
+          setLoginPassword(null);
         }
       }
 
       if (changes.autofillUnlocked && !changes.autofillUnlocked.newValue) {
         setSessionPassword(null);
+      }
+
+      if (changes.vaultPendingAuth) {
+        const nextPending = changes.vaultPendingAuth.newValue;
+        if (!nextPending) {
+          setLoginPassword(null);
+        } else {
+          try {
+            const pendingSecret = await loadPendingAuthSecret(nextPending.owner || user?.email);
+            if (pendingSecret) {
+              setLoginPassword(pendingSecret);
+            }
+          } catch {
+            // ignore unwrap error across stale contexts
+          }
+        }
       }
 
       if (changes.vaultSession) {
@@ -370,9 +408,11 @@ export function useAuth() {
     setUser(null);
     setAccessToken(null);
     setSessionPassword(null);
+    setLoginPassword(null);
     await clearSessionVaultSecret(currentEmail);
+    await clearPendingAuthSecret(currentEmail);
     if (typeof chrome !== "undefined" && chrome.storage) {
-      await chrome.storage.session.remove(["accessToken", "autofillUnlocked"]);
+      await chrome.storage.session.remove(["accessToken", "autofillUnlocked", "vaultPendingAuth"]);
       await chrome.storage.local.remove(["refreshToken"]);
     }
   }, [accessToken, user]);
@@ -382,7 +422,9 @@ export function useAuth() {
     loading,
     accessToken,
     sessionPassword,
+    loginPassword,
     cacheSessionSecret,
+    clearPendingUpgradeSecret,
     login,
     register,
     verifyEmail,
