@@ -43,6 +43,10 @@ function AuthenticatedDashboard({
     let cancelled = false;
     async function autoUnlock() {
       try {
+        if (typeof chrome !== "undefined" && chrome.storage?.session) {
+          const session = await chrome.storage.session.get(["autofillUnlocked"]).catch(() => ({}));
+          if (!session?.autofillUnlocked) return;
+        }
         await unlockProfile(sessionPassword);
         if (!cancelled) {
           console.log("[Dashboard] Auto-unlocked profile vault");
@@ -65,6 +69,25 @@ function AuthenticatedDashboard({
       cancelled = true;
     };
   }, [sessionPassword, unlocked, unlockProfile]);
+
+  // Lock an already-open Dashboard tab immediately if the vault session secret is cleared
+  // elsewhere (e.g., clicking Lock in the Popup or logging out).
+  useEffect(() => {
+    if (typeof chrome === "undefined" || !chrome.storage?.onChanged) return;
+    const handleStorageChange = (changes, areaName) => {
+      if (areaName !== "session") return;
+      if (changes.autofillUnlocked?.newValue === false || ("autofillUnlocked" in changes && !changes.autofillUnlocked.newValue)) {
+        setUnlocked(false);
+        setEncryptionPassword(null);
+      }
+      if ("vaultSession" in changes && !changes.vaultSession.newValue) {
+        setUnlocked(false);
+        setEncryptionPassword(null);
+      }
+    };
+    chrome.storage.onChanged.addListener(handleStorageChange);
+    return () => chrome.storage.onChanged.removeListener(handleStorageChange);
+  }, []);
 
   // Keep an already-open Dashboard tab synchronized whenever the password
   // or session secret is updated in another tab (e.g. Popup password change),

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { matchFormWithGroq } from "../../core/matcher/groqMatcher.js";
 import {
+  clearSessionVaultSecret,
   getProfileMeta,
   loadSessionVaultSecret,
   saveSessionVaultSecret,
@@ -187,6 +188,7 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChan
     setUnlocked(false);
     setResult(null);
     setReviewing(false);
+    await clearSessionVaultSecret(userEmail);
     if (typeof chrome !== "undefined" && chrome.storage?.session) {
       await chrome.storage.session.remove(["autofillUnlocked"]).catch(() => {});
     }

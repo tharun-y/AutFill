@@ -40,22 +40,34 @@ export function useAuth() {
   const [accessToken, setAccessToken] = useState(null);
   const [sessionPassword, setSessionPassword] = useState(null);
 
-  const persistAuthSession = useCallback(async (authData, password = null) => {
-    if (typeof chrome !== "undefined" && chrome.storage) {
-      await chrome.storage.session.set({ accessToken: authData.accessToken });
-      await chrome.storage.local.set({ refreshToken: authData.refreshToken });
-    }
-    if (password) {
-      setSessionPassword(password);
-      try {
-        await saveSessionVaultSecret(password, authData.user?.email);
-      } catch {
-        // Non-fatal: in-memory sessionPassword still works for this view
+  const persistAuthSession = useCallback(
+    async (authData, password = null, { cacheVaultSecret = false } = {}) => {
+      if (typeof chrome !== "undefined" && chrome.storage) {
+        await chrome.storage.session.set({ accessToken: authData.accessToken });
+        await chrome.storage.local.set({ refreshToken: authData.refreshToken });
+        if (!cacheVaultSecret) {
+          await chrome.storage.session.remove(["autofillUnlocked"]).catch(() => {});
+          await clearSessionVaultSecret(authData.user?.email).catch(() => {});
+        }
       }
-    }
-    setAccessToken(authData.accessToken);
-    setUser(authData.user);
-  }, []);
+      if (cacheVaultSecret && password) {
+        setSessionPassword(password);
+        try {
+          await saveSessionVaultSecret(password, authData.user?.email);
+          if (typeof chrome !== "undefined" && chrome.storage?.session) {
+            await chrome.storage.session.set({ autofillUnlocked: true });
+          }
+        } catch {
+          // Non-fatal: in-memory sessionPassword still works for this view
+        }
+      } else {
+        setSessionPassword(null);
+      }
+      setAccessToken(authData.accessToken);
+      setUser(authData.user);
+    },
+    []
+  );
 
   const cacheSessionSecret = useCallback(
     async (password, ownerEmail = null) => {
@@ -63,6 +75,9 @@ export function useAuth() {
       setSessionPassword(password);
       try {
         await saveSessionVaultSecret(password, ownerEmail || user?.email);
+        if (typeof chrome !== "undefined" && chrome.storage?.session) {
+          await chrome.storage.session.set({ autofillUnlocked: true });
+        }
       } catch {
         // Non-fatal
       }
@@ -96,7 +111,7 @@ export function useAuth() {
     async function loadSession() {
       try {
         if (typeof chrome !== "undefined" && chrome.storage) {
-          const session = await chrome.storage.session.get(["accessToken"]);
+          const session = await chrome.storage.session.get(["accessToken", "autofillUnlocked"]);
           const local = await chrome.storage.local.get(["refreshToken"]);
           let loadedUser = null;
           if (session.accessToken) {
@@ -108,11 +123,15 @@ export function useAuth() {
           } else if (local.refreshToken) {
             loadedUser = await refreshTokens();
           }
-          const secret = await loadSessionVaultSecret(loadedUser?.email);
+          const secret = session.autofillUnlocked
+            ? await loadSessionVaultSecret(loadedUser?.email)
+            : null;
           if (secret) {
             setSessionPassword(secret);
+          } else {
+            setSessionPassword(null);
           }
-          console.log(`[useAuth] Session loaded authenticated=${Boolean(loadedUser)} hasVaultSecret=${Boolean(secret)}`);
+          console.log(`[useAuth] Session loaded authenticated=${Boolean(loadedUser)} unlocked=${Boolean(secret)}`);
         }
       } catch (err) {
         console.log("[useAuth] loadSession skipped:", err?.message || err);
@@ -135,6 +154,10 @@ export function useAuth() {
           setUser(null);
           setSessionPassword(null);
         }
+      }
+
+      if (changes.autofillUnlocked && !changes.autofillUnlocked.newValue) {
+        setSessionPassword(null);
       }
 
       if (changes.vaultSession) {
@@ -179,7 +202,7 @@ export function useAuth() {
         throw err;
       }
 
-      await persistAuthSession(data.data, password);
+      await persistAuthSession(data.data, password, { cacheVaultSecret: false });
       return data.data;
     },
     [persistAuthSession]
@@ -221,7 +244,7 @@ export function useAuth() {
         throw new Error(data?.message || errorMessage);
       }
 
-      await persistAuthSession(data.data, password);
+      await persistAuthSession(data.data, password, { cacheVaultSecret: false });
       return data.data;
     },
     [persistAuthSession]
@@ -313,7 +336,12 @@ export function useAuth() {
         throw new Error(extractErrorMessage(data, "Could not update password."));
       }
 
-      await persistAuthSession(data.data, newPassword);
+      let wasUnlocked = false;
+      if (typeof chrome !== "undefined" && chrome.storage?.session) {
+        const sess = await chrome.storage.session.get(["autofillUnlocked"]).catch(() => ({}));
+        wasUnlocked = Boolean(sess?.autofillUnlocked);
+      }
+      await persistAuthSession(data.data, newPassword, { cacheVaultSecret: wasUnlocked });
       return data.data;
     },
     [accessToken, persistAuthSession]
@@ -344,7 +372,7 @@ export function useAuth() {
     setSessionPassword(null);
     await clearSessionVaultSecret(currentEmail);
     if (typeof chrome !== "undefined" && chrome.storage) {
-      await chrome.storage.session.remove(["accessToken"]);
+      await chrome.storage.session.remove(["accessToken", "autofillUnlocked"]);
       await chrome.storage.local.remove(["refreshToken"]);
     }
   }, [accessToken, user]);

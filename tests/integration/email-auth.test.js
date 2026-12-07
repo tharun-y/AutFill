@@ -38,6 +38,7 @@ import {
   loadProfile,
   saveSessionVaultSecret,
   loadSessionVaultSecret,
+  clearSessionVaultSecret,
   setVaultMemoryStoreForTesting,
 } from "../../src/core/storage/vault.js";
 const { validate } = require("../../backend/src/middleware/validate.js");
@@ -476,6 +477,13 @@ describe("Email Verification & Password Reset Flows", () => {
     globalThis.fetch = prevFetch;
     assert.equal(reused, freshAccess);
     assert.equal(refreshFetchCalled, false);
+
+    // 4. Shared lock clears both wrapped session secret and autofillUnlocked flag
+    mockStorage.sessionData.autofillUnlocked = true;
+    await clearSessionVaultSecret(email, mockStorage);
+    assert.equal(await loadSessionVaultSecret(email, mockStorage), null);
+    assert.equal(mockStorage.sessionData.autofillUnlocked, undefined);
+    assert.equal(mockStorage.sessionData.vaultSession, undefined);
 
     delete globalThis.chrome;
     setVaultMemoryStoreForTesting(null);

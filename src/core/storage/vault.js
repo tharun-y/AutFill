@@ -341,7 +341,12 @@ export async function getSession() {
  */
 export async function clearSession() {
   if (typeof chrome !== "undefined" && chrome.storage) {
-    await chrome.storage.session.remove(["accessToken", "vaultSession", "vaultPassword"]);
+    await chrome.storage.session.remove([
+      "accessToken",
+      "vaultSession",
+      "vaultPassword",
+      "autofillUnlocked",
+    ]);
     await chrome.storage.local.remove(["refreshToken"]);
   }
 }
