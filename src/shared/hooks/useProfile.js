@@ -254,7 +254,7 @@ export function useProfile(accessToken, userEmail = null) {
       setProfile(syncedProfile);
       updateCompletion(syncedProfile);
       Object.defineProperty(syncedProfile, "_recoveredFromDevice", { value: true, enumerable: false });
-      console.log("[useProfile] Auto-recovered & re-wrapped vault using device key after password reset");
+      console.log("[useProfile] Auto-recovered & re-wrapped vault using device key after reset");
       return syncedProfile;
     },
     [accessToken, userEmail, pushToCloud, updateCompletion]
@@ -524,7 +524,7 @@ export function useProfile(accessToken, userEmail = null) {
           loaded = await loadProfile(oldPassword, userEmail);
           if (loaded) {
             loadSource = "local";
-            console.log("[useProfile] Loaded profile from local storage with old password");
+            console.log("[useProfile] Loaded profile from local storage with previous key");
           }
         } catch (err) {
           console.warn("[useProfile] Could not load from local storage:", err.message);
@@ -544,7 +544,7 @@ export function useProfile(accessToken, userEmail = null) {
               if (oldPassword) {
                 loaded = await decryptProfile(payload.data.encryptedData, oldPassword);
                 loadSource = "backend";
-                console.log("[useProfile] Loaded profile from backend with old password");
+                console.log("[useProfile] Loaded profile from backend with previous key");
               }
             }
           }
@@ -598,7 +598,7 @@ export function useProfile(accessToken, userEmail = null) {
       await saveProfile(withMeta, newPassword, userEmail, envelopeOptions);
       setProfile(withMeta);
       updateCompletion(withMeta);
-      console.log("[useProfile] Profile saved with new password locally");
+      console.log("[useProfile] Re-wrapped profile saved locally");
 
       const baseVersion = meta.serverVersion || 0;
       const encrypted = await getRawEncryptedProfile(userEmail);

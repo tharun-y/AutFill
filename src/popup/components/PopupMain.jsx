@@ -41,7 +41,7 @@ export function PopupMain({
   const [showSettings, setShowSettings] = useState(false);
 
   async function handleChangePassword(currentPassword, newPassword) {
-    console.log("[PopupMain] Starting password change process...");
+    console.log("[PopupMain] Starting credential update process...");
 
     // Step 1: Check whether an encrypted vault exists (locally or in cloud).
     // If unlocked in memory already, keep that decrypted profile ready in case
@@ -61,10 +61,10 @@ export function PopupMain({
     }
 
     // Step 2: Update account password on backend (verifies currentPassword, rotates tokens, persists session)
-    console.log("[PopupMain] Updating account password on backend...");
+    console.log("[PopupMain] Updating account credentials on backend...");
     const authResult = await onChangePassword(currentPassword, newPassword);
     const newAccessToken = authResult?.accessToken;
-    console.log("[PopupMain] ✓ Account password updated on backend");
+    console.log("[PopupMain] ✓ Account credentials updated on backend");
 
     // Step 3: Re-encrypt existing local/cloud vault with NEW password (if one exists)
     let reencrypted = null;
@@ -95,7 +95,7 @@ export function PopupMain({
         await onClearPendingUpgrade?.();
         await saveSessionVaultSecret(newPassword, userEmail);
         await chrome.storage.session.set({ autofillUnlocked: Boolean(decryptedForReencrypt || meta.hasProfile || reencrypted) });
-        console.log("[PopupMain] ✓ Session vault secret synced to new password");
+        console.log("[PopupMain] ✓ Session vault secret synced");
       } catch (err) {
         console.warn("[PopupMain] Session secret sync warning:", err?.message || err);
       }

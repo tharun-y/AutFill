@@ -104,7 +104,7 @@ function AuthenticatedDashboard({
         if (!cancelled) {
           setEncryptionPassword(sessionPassword);
           setUnlockNotice("");
-          console.log("[Dashboard] Synced updated session password into open Dashboard");
+          console.log("[Dashboard] Synced updated session credentials into open Dashboard");
         }
       } catch {
         // Vault may still need manual unlock if another flow hasn't finished re-encrypting
