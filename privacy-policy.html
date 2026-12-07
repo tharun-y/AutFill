@@ -278,10 +278,14 @@
           <td><code>storage</code></td>
           <td>Stores session tokens, wrapped session lock state (<code>chrome.storage.session</code>), rotating refresh tokens, and local field-mapping caches (<code>chrome.storage.local</code>).</td>
         </tr>
+        <tr>
+          <td><code>host_permissions</code> (<code>https://autfill.onrender.com/*</code>)</td>
+          <td>Restricted strictly to AutFill&rsquo;s own production API server for account authentication, encrypted vault sync, and schema-only AI field matching.</td>
+        </tr>
       </tbody>
     </table>
     <p>
-      AutFill intentionally requests <strong>no</strong> broad host permissions (<code>host_permissions: []</code>) and does not request <code>history</code>, <code>bookmarks</code>, or <code>webNavigation</code> permissions.
+      AutFill requests <strong>no</strong> third-party website host permissions and does not request <code>history</code>, <code>bookmarks</code>, or <code>webNavigation</code> permissions.
     </p>
 
     <h2>5. Third-Party Service Providers</h2>

@@ -199,7 +199,7 @@ export async function matchFormWithGroq(
   detectedFields,
   profile,
   accessToken,
-  pageMeta = {},
+  _pageMeta = {},
   { bypassCache = false } = {}
 ) {
   const fields = Array.isArray(detectedFields) ? detectedFields : [];
@@ -303,10 +303,6 @@ export async function matchFormWithGroq(
   const requestBody = JSON.stringify({
     fields: payloadFields,
     profileSchema,
-    formContext: {
-      pageTitle: pageMeta?.title || "",
-      pageUrl: pageMeta?.url || "",
-    },
   });
 
   // Never silently split or batch if the single request exceeds limits
