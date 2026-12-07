@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-export function OverviewPage({ user, profile, completion, syncStatus, lastSyncedAt, onNavigate, unlocked, unlockProfile, sessionPassword, setEncryptionPassword, setUnlocked, unlockNotice, onClearNotice, cacheSessionSecret }) {
+export function OverviewPage({ user, profile, completion, syncStatus, lastSyncedAt, onNavigate, unlocked, unlockProfile, sessionPassword, setEncryptionPassword, setUnlocked, unlockNotice, onClearNotice, cacheSessionSecret, reencryptProfileWithNewPassword, saveProfileData }) {
   const [passwordInput, setPasswordInput] = useState("");
   const [pwError, setPwError] = useState("");
   const [unlocking, setUnlocking] = useState(false);
@@ -18,13 +18,19 @@ export function OverviewPage({ user, profile, completion, syncStatus, lastSynced
       const loaded = await unlockProfile(passwordInput);
       let activePassword = passwordInput;
 
-      // Re-encrypt with current login password if unlocked with old password
+      // Immediately re-encrypt with current login password if unlocked with an older password
       if (loaded && sessionPassword && passwordInput !== sessionPassword) {
         try {
-          // Profile will be re-encrypted on next save
-          activePassword = sessionPassword;
-        } catch {
-          // Keep unlocked with previous password if re-encryption fails
+          if (reencryptProfileWithNewPassword) {
+            await reencryptProfileWithNewPassword(passwordInput, sessionPassword, null, loaded);
+            activePassword = sessionPassword;
+          } else if (saveProfileData) {
+            await saveProfileData(loaded, sessionPassword);
+            activePassword = sessionPassword;
+          }
+        } catch (reencErr) {
+          console.warn("[OverviewPage] Re-encryption with current login password failed:", reencErr?.message);
+          activePassword = passwordInput;
         }
       }
 

@@ -32,6 +32,14 @@ const {
   forgotPasswordValidator,
   resetPasswordValidator,
 } = require("../../backend/src/validators/auth.validators.js");
+import { refreshAccessTokenSingleFlight } from "../../src/shared/utils/authFetch.js";
+import {
+  saveProfile,
+  loadProfile,
+  saveSessionVaultSecret,
+  loadSessionVaultSecret,
+  setVaultMemoryStoreForTesting,
+} from "../../src/core/storage/vault.js";
 const { validate } = require("../../backend/src/middleware/validate.js");
 const bcrypt = require("../../backend/node_modules/bcryptjs");
 
@@ -383,5 +391,93 @@ describe("Email Verification & Password Reset Flows", () => {
       if (prevFrom === undefined) delete process.env.EMAIL_FROM;
       else process.env.EMAIL_FROM = prevFrom;
     }
+  });
+
+  it("rotates tokens on changePassword, re-encrypts vault + session secret cleanly, and reuses cross-tab rotated access tokens", async () => {
+    const email = "chgpw@example.com";
+    const oldPassword = "OldPassword1!";
+    const newPassword = "NewPassword2!";
+    const user = new User({
+      email,
+      passwordHash: oldPassword,
+      isVerified: true,
+      isActive: true,
+    });
+    const initialTokens = user.generateTokens();
+    user.refreshTokenHash = await bcrypt.hash(initialTokens.refreshToken, 10);
+    await user.save();
+
+    // Local encrypted vault + session secret initially bound to oldPassword
+    const store = new Map();
+    setVaultMemoryStoreForTesting(store);
+    const mockStorage = {
+      sessionData: { accessToken: initialTokens.accessToken, autofillUnlocked: true },
+      localData: { refreshToken: initialTokens.refreshToken },
+      session: {
+        get: async (keys) => Object.fromEntries(keys.map((k) => [k, mockStorage.sessionData[k]])),
+        set: async (obj) => Object.assign(mockStorage.sessionData, obj),
+        remove: async (keys) => keys.forEach((k) => delete mockStorage.sessionData[k]),
+      },
+      local: {
+        get: async (keys) => Object.fromEntries(keys.map((k) => [k, mockStorage.localData[k]])),
+        set: async (obj) => Object.assign(mockStorage.localData, obj),
+        remove: async (keys) => keys.forEach((k) => delete mockStorage.localData[k]),
+      },
+    };
+    globalThis.chrome = { storage: mockStorage };
+
+    const originalProfile = { basic: { firstName: "Tarun" }, version: 1 };
+    await saveProfile(originalProfile, oldPassword, email);
+    await saveSessionVaultSecret(oldPassword, email, mockStorage);
+
+    // 1. Change password on backend -> returns fresh tokens and invalidates old refresh token
+    const chgRes = mockRes();
+    await authController.changePassword(
+      { user: { id: user._id }, body: { currentPassword: oldPassword, newPassword } },
+      chgRes
+    );
+    assert.equal(chgRes.statusCode, 200);
+    const { accessToken: freshAccess, refreshToken: freshRefresh } = chgRes.body.data;
+    assert.ok(freshAccess && freshRefresh);
+    assert.notEqual(freshRefresh, initialTokens.refreshToken);
+
+    // Old login password fails, new login password succeeds
+    const oldLoginRes = mockRes();
+    await authController.login({ body: { email, password: oldPassword } }, oldLoginRes);
+    assert.equal(oldLoginRes.statusCode, 401);
+    const newLoginRes = mockRes();
+    await authController.login({ body: { email, password: newPassword } }, newLoginRes);
+    assert.equal(newLoginRes.statusCode, 200);
+
+    // Old refresh token rejected
+    const staleRefreshRes = mockRes();
+    await authController.refresh({ body: { refreshToken: initialTokens.refreshToken } }, staleRefreshRes);
+    assert.equal(staleRefreshRes.statusCode, 401);
+
+    // 2. Vault + session secret re-encrypted to newPassword
+    const loadedOld = await loadProfile(oldPassword, email);
+    await saveProfile({ ...loadedOld, version: 2 }, newPassword, email);
+    await saveSessionVaultSecret(newPassword, email, mockStorage);
+
+    assert.equal(await loadSessionVaultSecret(email, mockStorage), newPassword);
+    const loadedNew = await loadProfile(newPassword, email);
+    assert.equal(loadedNew.basic.firstName, "Tarun");
+    await assert.rejects(() => loadProfile(oldPassword, email));
+
+    // 3. Cross-tab token refresh: another tab already wrote freshAccess into chrome.storage.session
+    mockStorage.sessionData.accessToken = freshAccess;
+    let refreshFetchCalled = false;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async () => {
+      refreshFetchCalled = true;
+      throw new Error("Should not call /api/auth/refresh when fresh token is already in storage");
+    };
+    const reused = await refreshAccessTokenSingleFlight(initialTokens.accessToken);
+    globalThis.fetch = prevFetch;
+    assert.equal(reused, freshAccess);
+    assert.equal(refreshFetchCalled, false);
+
+    delete globalThis.chrome;
+    setVaultMemoryStoreForTesting(null);
   });
 });

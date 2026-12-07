@@ -30,55 +30,59 @@ export function PopupMain({ user, accessToken, onLogout, onOpenDashboard, onChan
 
   async function handleChangePassword(currentPassword, newPassword) {
     console.log("[PopupMain] Starting password change process...");
-    
-    // CRITICAL: First verify we can decrypt the profile with the current password
-    // If this fails, the user entered the wrong current password
-    try {
-      console.log("[PopupMain] Verifying current password can decrypt profile...");
-      const testLoad = await unlockProfile(currentPassword);
-      if (!testLoad) {
-        throw new Error("Could not unlock profile with current password. Please check your current password.");
+
+    // Step 1: Check whether an encrypted vault exists (locally or in cloud).
+    // If unlocked in memory already, keep that decrypted profile ready in case
+    // the vault previously lagged behind an earlier password reset.
+    const meta = await getProfileMeta(userEmail);
+    let decryptedForReencrypt = unlocked ? profile : null;
+
+    if (!decryptedForReencrypt && meta.hasProfile) {
+      try {
+        decryptedForReencrypt = await unlockProfile(currentPassword);
+      } catch (err) {
+        console.error("[PopupMain] Current password cannot decrypt existing vault:", err);
+        throw new Error(
+          "Current password is incorrect or cannot decrypt your profile vault. Unlock your profile first, then try again."
+        );
       }
-      console.log("[PopupMain] ✓ Current password verified");
-    } catch (err) {
-      console.error("[PopupMain] Current password verification failed:", err);
-      throw new Error("Current password is incorrect or cannot decrypt profile. Password NOT changed.");
     }
-    
-    // Change account password on backend - returns NEW tokens
+
+    // Step 2: Update account password on backend (verifies currentPassword, rotates tokens, persists session)
     console.log("[PopupMain] Updating account password on backend...");
     const authResult = await onChangePassword(currentPassword, newPassword);
     const newAccessToken = authResult?.accessToken;
     console.log("[PopupMain] ✓ Account password updated on backend");
-    
-    // Re-encrypt profile with new password using NEW access token
-    console.log("[PopupMain] Re-encrypting profile with new password...");
-    await reencryptProfileWithNewPassword(currentPassword, newPassword, newAccessToken || accessToken);
-    console.log("[PopupMain] ✓ Profile re-encrypted with new password");
-    
-    // Update session vault secret to new password
-    if (userEmail) {
+
+    // Step 3: Re-encrypt existing local/cloud vault with NEW password (if one exists)
+    try {
+      const reencrypted = await reencryptProfileWithNewPassword(
+        currentPassword,
+        newPassword,
+        newAccessToken || accessToken,
+        decryptedForReencrypt
+      );
+      if (reencrypted) {
+        setHasVault(true);
+        setUnlocked(true);
+        console.log("[PopupMain] ✓ Profile re-encrypted (synced=" + (reencrypted._synced !== false) + ")");
+      }
+    } catch (reencErr) {
+      console.error("[PopupMain] Profile re-encryption failed:", reencErr?.message || reencErr);
+      throw new Error(
+        "Account login password updated, but profile re-encryption failed: " +
+          (reencErr?.message || "please unlock your profile with your previous password to re-encrypt it.")
+      );
+    }
+
+    // Step 4: Ensure session secret matches NEW password
+    if (userEmail && typeof chrome !== "undefined" && chrome.storage?.session) {
       try {
         await saveSessionVaultSecret(newPassword, userEmail);
-        await chrome.storage.session.set({ autofillUnlocked: true });
-        console.log("[PopupMain] ✓ Session vault secret updated");
-        
-        // Force re-unlock with new password to ensure state is synced
-        try {
-          const reloaded = await unlockProfile(newPassword);
-          if (reloaded) {
-            setUnlocked(true);
-            setHasVault(true);
-            console.log("[PopupMain] ✓ Successfully re-unlocked with new password");
-            console.log("[PopupMain] 🎉 PASSWORD CHANGE COMPLETE!");
-          }
-        } catch (err) {
-          console.error("[PopupMain] ❌ Failed to re-unlock after password change:", err.message);
-          throw new Error("Profile re-encryption may have failed. Please try unlocking with your NEW password.");
-        }
+        await chrome.storage.session.set({ autofillUnlocked: Boolean(decryptedForReencrypt || meta.hasProfile) });
+        console.log("[PopupMain] ✓ Session vault secret synced to new password");
       } catch (err) {
-        console.error("[PopupMain] ❌ Password change failed:", err);
-        throw err;
+        console.warn("[PopupMain] Session secret sync warning:", err?.message || err);
       }
     }
   }

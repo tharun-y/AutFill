@@ -120,8 +120,9 @@ export function useProfile(accessToken, userEmail = null) {
   );
 
   const pushToCloud = useCallback(
-    async (encryptedBlob, version, dataHash, lastModified, baseVersion = undefined) => {
-      if (!accessToken) {
+    async (encryptedBlob, version, dataHash, lastModified, baseVersion = undefined, tokenOverride = null) => {
+      const effectiveToken = tokenOverride || accessToken;
+      if (!effectiveToken) {
         setSyncStatus("offline");
         return false;
       }
@@ -145,11 +146,11 @@ export function useProfile(accessToken, userEmail = null) {
             },
             body: JSON.stringify(bodyPayload),
           },
-          accessToken
+          effectiveToken
         );
         if (res.status === 409) {
           // Silently resolve version mismatch against server and push latest local save
-          const latestRes = await authorizedFetch(`${API_BASE}/api/profile/fetch`, {}, accessToken);
+          const latestRes = await authorizedFetch(`${API_BASE}/api/profile/fetch`, {}, effectiveToken);
           if (latestRes.ok) {
             const latestPayload = await latestRes.json();
             const latestServerVersion = latestPayload?.data?.version || 0;
@@ -168,7 +169,7 @@ export function useProfile(accessToken, userEmail = null) {
                   lastModified,
                 }),
               },
-              accessToken
+              effectiveToken
             );
             if (retryRes.ok) {
               const retryData = await retryRes.json();
@@ -365,53 +366,61 @@ export function useProfile(accessToken, userEmail = null) {
   }, [accessToken, userEmail]);
 
   const reencryptProfileWithNewPassword = useCallback(
-    async (oldPassword, newPassword, tokenOverride = null) => {
+    async (oldPassword, newPassword, tokenOverride = null, preloadedProfile = null) => {
       console.log("[useProfile] Starting profile re-encryption...");
       const effectiveToken = tokenOverride || accessToken;
       let loaded = null;
       let loadSource = null;
-      
+
       // Try to load from local storage first
-      try {
-        loaded = await loadProfile(oldPassword, userEmail);
-        loadSource = "local";
-        console.log("[useProfile] Loaded profile from local storage with old password");
-      } catch (err) {
-        console.warn("[useProfile] Could not load from local storage:", err.message);
-        loaded = null;
+      if (oldPassword) {
+        try {
+          loaded = await loadProfile(oldPassword, userEmail);
+          if (loaded) {
+            loadSource = "local";
+            console.log("[useProfile] Loaded profile from local storage with old password");
+          }
+        } catch (err) {
+          console.warn("[useProfile] Could not load from local storage:", err.message);
+          loaded = null;
+        }
       }
 
-      // If local load failed, try fetching from backend
+      // If local load failed or missing, check backend cloud blob
+      let cloudExists = false;
       if (!loaded && effectiveToken) {
         try {
-          console.log("[useProfile] Attempting to fetch profile from backend...");
           const fetchRes = await authorizedFetch(`${API_BASE}/api/profile/fetch`, {}, effectiveToken);
           if (fetchRes.ok) {
             const payload = await fetchRes.json();
             if (payload?.data?.encryptedData) {
-              loaded = await decryptProfile(payload.data.encryptedData, oldPassword);
-              loadSource = "backend";
-              console.log("[useProfile] Loaded profile from backend with old password");
+              cloudExists = true;
+              if (oldPassword) {
+                loaded = await decryptProfile(payload.data.encryptedData, oldPassword);
+                loadSource = "backend";
+                console.log("[useProfile] Loaded profile from backend with old password");
+              }
             }
           }
         } catch (err) {
-          console.warn("[useProfile] Could not load from backend:", err.message);
+          console.warn("[useProfile] Could not decrypt/load from backend:", err.message);
         }
       }
 
-      // If still no profile, check if one exists
       const meta = await getProfileMeta(userEmail);
-      if (!loaded && meta.hasProfile) {
-        // Profile exists but couldn't decrypt with old password
-        const error = new Error("Could not decrypt existing profile with the provided password. Re-encryption aborted to prevent data loss.");
+      const fallbackMem = preloadedProfile || null;
+
+      if (!loaded && !fallbackMem && (meta.hasProfile || cloudExists)) {
+        const error = new Error(
+          "Could not decrypt existing profile with the provided password. Re-encryption aborted to prevent data loss."
+        );
         console.error("[useProfile] Re-encryption failed:", error.message);
         throw error;
       }
 
-      // Use loaded profile or current in-memory state
-      const targetProfile = loaded || profile;
-      if (!loaded && calculateProfileCompletion(targetProfile) === 0) {
-        console.log("[useProfile] No profile to re-encrypt (empty profile)");
+      const targetProfile = loaded || fallbackMem;
+      if (!targetProfile) {
+        console.log("[useProfile] No saved profile vault to re-encrypt yet");
         return null;
       }
 
@@ -426,42 +435,22 @@ export function useProfile(accessToken, userEmail = null) {
       updateCompletion(withMeta);
       console.log("[useProfile] Profile saved with new password locally");
 
-      if (effectiveToken) {
-        const encrypted = await getRawEncryptedProfile(userEmail);
-        const dataHash = await hashData(withMeta);
-        const baseVersion = meta.serverVersion || 0;
-        try {
-          const syncRes = await authorizedFetch(
-            `${API_BASE}/api/profile/sync`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                encryptedData: encrypted,
-                version: withMeta.version,
-                baseVersion,
-                dataHash,
-                lastModified: withMeta.lastModified,
-              }),
-            },
-            effectiveToken
-          );
-          if (syncRes.ok) {
-            const syncData = await syncRes.json();
-            if (syncData?.data?.version) {
-              await saveServerVersion(syncData.data.version, userEmail);
-            }
-          }
-        } catch {
-          // Non-fatal: local vault is already re-encrypted
-        }
-      }
+      const baseVersion = meta.serverVersion || 0;
+      const encrypted = await getRawEncryptedProfile(userEmail);
+      const dataHash = await hashData(withMeta);
+      const synced = await pushToCloud(
+        encrypted,
+        withMeta.version,
+        dataHash,
+        withMeta.lastModified,
+        baseVersion,
+        effectiveToken
+      );
+      Object.defineProperty(withMeta, "_synced", { value: synced, enumerable: false });
 
       return withMeta;
     },
-    [accessToken, profile, userEmail, updateCompletion]
+    [accessToken, userEmail, updateCompletion, pushToCloud]
   );
 
   return {

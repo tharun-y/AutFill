@@ -221,6 +221,7 @@ export function ProfilePage({
   setProfile,
   unlockProfile,
   saveProfileData,
+  reencryptProfileWithNewPassword,
   encryptionPassword,
   setEncryptionPassword,
   sessionPassword = null,
@@ -336,9 +337,13 @@ export function ProfilePage({
 
       // If user unlocked an older vault with a previous password while logged in with a new password,
       // re-encrypt it with their current login password so future logins auto-unlock seamlessly.
-      if (loaded && sessionPassword && passwordInput !== sessionPassword && saveProfileData) {
+      if (loaded && sessionPassword && passwordInput !== sessionPassword) {
         try {
-          await saveProfileData(loaded, sessionPassword);
+          if (reencryptProfileWithNewPassword) {
+            await reencryptProfileWithNewPassword(passwordInput, sessionPassword, null, loaded);
+          } else if (saveProfileData) {
+            await saveProfileData(loaded, sessionPassword);
+          }
           activePassword = sessionPassword;
           setSaveMsg("Profile re-encrypted with your current login password.");
           setTimeout(() => setSaveMsg(""), 4000);
@@ -360,14 +365,15 @@ export function ProfilePage({
   }
 
   async function handleSave() {
-    if (!encryptionPassword) {
+    const activeSavePassword = sessionPassword || encryptionPassword;
+    if (!activeSavePassword) {
       setSaveMsg("Session expired. Please unlock your profile or log in again.");
       return;
     }
     setSaving(true);
     setSaveMsg("");
     try {
-      const saved = await saveProfileData(profile, encryptionPassword);
+      const saved = await saveProfileData(profile, activeSavePassword);
       console.log(`[ProfilePage] Profile save complete synced=${saved?._synced !== false}`);
       setSaveMsg(
         saved?._synced === false

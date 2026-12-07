@@ -24,6 +24,7 @@ function AuthenticatedDashboard({
     lastSyncedAt,
     unlockProfile,
     saveProfileData,
+    reencryptProfileWithNewPassword,
   } = useProfile(accessToken, user.email);
   const [currentPage, setCurrentPage] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -64,6 +65,30 @@ function AuthenticatedDashboard({
       cancelled = true;
     };
   }, [sessionPassword, unlocked, unlockProfile]);
+
+  // Keep an already-open Dashboard tab synchronized whenever the password
+  // or session secret is updated in another tab (e.g. Popup password change),
+  // preventing the old Dashboard from saving/re-encrypting with a stale password.
+  useEffect(() => {
+    if (!unlocked || !sessionPassword || sessionPassword === encryptionPassword) return;
+    let cancelled = false;
+    async function syncChangedSecret() {
+      try {
+        await unlockProfile(sessionPassword);
+        if (!cancelled) {
+          setEncryptionPassword(sessionPassword);
+          setUnlockNotice("");
+          console.log("[Dashboard] Synced updated session password into open Dashboard");
+        }
+      } catch {
+        // Vault may still need manual unlock if another flow hasn't finished re-encrypting
+      }
+    }
+    syncChangedSecret();
+    return () => {
+      cancelled = true;
+    };
+  }, [unlocked, sessionPassword, encryptionPassword, unlockProfile]);
 
   return (
     <div className="min-h-screen bg-white text-black flex">
@@ -124,6 +149,8 @@ function AuthenticatedDashboard({
             unlockNotice={unlockNotice}
             onClearNotice={() => setUnlockNotice("")}
             cacheSessionSecret={cacheSessionSecret}
+            reencryptProfileWithNewPassword={reencryptProfileWithNewPassword}
+            saveProfileData={saveProfileData}
           />
         )}
         {currentPage === "profile" && (
@@ -132,6 +159,7 @@ function AuthenticatedDashboard({
             setProfile={setProfile}
             unlockProfile={unlockProfile}
             saveProfileData={saveProfileData}
+            reencryptProfileWithNewPassword={reencryptProfileWithNewPassword}
             encryptionPassword={encryptionPassword}
             setEncryptionPassword={setEncryptionPassword}
             sessionPassword={sessionPassword}

@@ -41,8 +41,10 @@ export function useAuth() {
   const [sessionPassword, setSessionPassword] = useState(null);
 
   const persistAuthSession = useCallback(async (authData, password = null) => {
-    setAccessToken(authData.accessToken);
-    setUser(authData.user);
+    if (typeof chrome !== "undefined" && chrome.storage) {
+      await chrome.storage.session.set({ accessToken: authData.accessToken });
+      await chrome.storage.local.set({ refreshToken: authData.refreshToken });
+    }
     if (password) {
       setSessionPassword(password);
       try {
@@ -51,10 +53,8 @@ export function useAuth() {
         // Non-fatal: in-memory sessionPassword still works for this view
       }
     }
-    if (typeof chrome !== "undefined" && chrome.storage) {
-      await chrome.storage.session.set({ accessToken: authData.accessToken });
-      await chrome.storage.local.set({ refreshToken: authData.refreshToken });
-    }
+    setAccessToken(authData.accessToken);
+    setUser(authData.user);
   }, []);
 
   const cacheSessionSecret = useCallback(
@@ -125,14 +125,37 @@ export function useAuth() {
 
   useEffect(() => {
     if (typeof chrome === "undefined" || !chrome.storage?.onChanged) return undefined;
-    const handleStorageChange = (changes, area) => {
-      if (area === "session" && changes.accessToken) {
-        setAccessToken(changes.accessToken.newValue || null);
+    const handleStorageChange = async (changes, area) => {
+      if (area !== "session") return;
+
+      if (changes.accessToken) {
+        const nextToken = changes.accessToken.newValue || null;
+        setAccessToken(nextToken);
+        if (!nextToken) {
+          setUser(null);
+          setSessionPassword(null);
+        }
+      }
+
+      if (changes.vaultSession) {
+        const nextVault = changes.vaultSession.newValue;
+        if (!nextVault) {
+          setSessionPassword(null);
+        } else {
+          try {
+            const secret = await loadSessionVaultSecret(nextVault.owner || user?.email);
+            if (secret) {
+              setSessionPassword(secret);
+            }
+          } catch {
+            // ignore unwrap error across stale contexts
+          }
+        }
       }
     };
     chrome.storage.onChanged.addListener(handleStorageChange);
     return () => chrome.storage.onChanged.removeListener(handleStorageChange);
-  }, []);
+  }, [user?.email]);
 
   const login = useCallback(
     async (email, password) => {

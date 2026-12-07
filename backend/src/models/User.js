@@ -110,7 +110,12 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
  * @returns {{ accessToken: string, refreshToken: string }}
  */
 userSchema.methods.generateTokens = function () {
-  const payload = { sub: this._id.toString(), email: this.email, tokenType: 'access' };
+  const payload = {
+    sub: this._id.toString(),
+    email: this.email,
+    jti: crypto.randomUUID(),
+    tokenType: 'access',
+  };
 
   const accessToken = jwt.sign(payload, process.env.JWT_SECRET, {
     algorithm: 'HS256',
