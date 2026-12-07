@@ -1,362 +1,348 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Privacy Policy - AutFill</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — AutFill</title>
   <style>
-    * {
+    *, *::before, *::after {
       margin: 0;
       padding: 0;
       box-sizing: border-box;
     }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-      line-height: 1.6;
-      color: #1a1a1a;
-      background: #ffffff;
-      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+      line-height: 1.65;
+      color: #171717;
+      background: #fafafa;
+      padding: 32px 16px;
     }
     .container {
-      max-width: 800px;
+      max-width: 820px;
       margin: 0 auto;
-      background: white;
-      padding: 40px;
+      background: #ffffff;
+      padding: 44px 48px;
+      border: 1px solid #e5e5e5;
       border-radius: 8px;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
     }
     .header {
-      border-bottom: 2px solid #000;
-      padding-bottom: 20px;
-      margin-bottom: 30px;
+      border-bottom: 2px solid #000000;
+      padding-bottom: 22px;
+      margin-bottom: 28px;
     }
-    .logo {
+    .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
-      margin-bottom: 10px;
+      gap: 14px;
     }
     .logo-icon {
-      width: 40px;
-      height: 40px;
-      background: #000;
-      color: white;
+      width: 42px;
+      height: 42px;
+      background: #000000;
+      color: #ffffff;
       display: flex;
       align-items: center;
       justify-content: center;
       border-radius: 6px;
-      font-weight: bold;
+      font-weight: 700;
       font-size: 20px;
+      flex-shrink: 0;
     }
     h1 {
-      font-size: 32px;
+      font-size: 28px;
       font-weight: 700;
-      color: #000;
-      margin-bottom: 10px;
+      letter-spacing: -0.02em;
+      color: #000000;
+      line-height: 1.2;
     }
-    .last-updated {
-      color: #666;
-      font-size: 14px;
-      margin-top: 10px;
+    .meta-row {
+      margin-top: 6px;
+      font-size: 13px;
+      color: #525252;
     }
     h2 {
-      font-size: 24px;
+      font-size: 20px;
       font-weight: 600;
-      color: #000;
-      margin-top: 40px;
-      margin-bottom: 15px;
+      color: #000000;
+      margin-top: 36px;
+      margin-bottom: 12px;
       padding-bottom: 8px;
       border-bottom: 1px solid #e5e5e5;
     }
     h3 {
-      font-size: 18px;
+      font-size: 16px;
       font-weight: 600;
-      color: #000;
-      margin-top: 25px;
-      margin-bottom: 10px;
+      color: #000000;
+      margin-top: 20px;
+      margin-bottom: 8px;
     }
     p {
-      margin-bottom: 15px;
-      color: #333;
+      margin-bottom: 14px;
+      color: #262626;
+      font-size: 15px;
     }
     ul, ol {
-      margin-bottom: 15px;
-      padding-left: 25px;
+      margin-bottom: 14px;
+      padding-left: 22px;
     }
     li {
-      margin-bottom: 8px;
-      color: #333;
+      margin-bottom: 7px;
+      color: #262626;
+      font-size: 15px;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      background: #f5f5f5;
+      border: 1px solid #e5e5e5;
+      border-radius: 4px;
+      padding: 1px 5px;
+      color: #000000;
     }
     .highlight-box {
       background: #f5f5f5;
-      border-left: 4px solid #000;
-      padding: 20px;
-      margin: 25px 0;
+      border-left: 4px solid #000000;
+      padding: 18px 20px;
+      margin: 24px 0;
       border-radius: 4px;
     }
     .highlight-box h3 {
       margin-top: 0;
-      font-size: 16px;
+      margin-bottom: 10px;
+      font-size: 15px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
     }
     .highlight-box ul {
       margin-bottom: 0;
     }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0 20px;
+      font-size: 14px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border: 1px solid #e5e5e5;
+      vertical-align: top;
+    }
+    th {
+      background: #f5f5f5;
+      color: #000000;
+      font-weight: 600;
+    }
     strong {
-      color: #000;
+      color: #000000;
       font-weight: 600;
     }
     a {
-      color: #000;
+      color: #000000;
       text-decoration: underline;
     }
     a:hover {
-      color: #333;
+      color: #525252;
+    }
+    .contact-card {
+      background: #f5f5f5;
+      border: 1px solid #e5e5e5;
+      padding: 18px 20px;
+      border-radius: 6px;
+      margin: 16px 0;
+    }
+    .contact-card p:last-child {
+      margin-bottom: 0;
     }
     .footer {
-      margin-top: 50px;
-      padding-top: 30px;
-      border-top: 2px solid #e5e5e5;
+      margin-top: 44px;
+      padding-top: 24px;
+      border-top: 1px solid #e5e5e5;
       text-align: center;
-      color: #666;
-      font-size: 14px;
+      color: #525252;
+      font-size: 13px;
     }
-    .contact-info {
-      background: #f9f9f9;
-      padding: 15px;
-      border-radius: 4px;
-      margin: 20px 0;
-      text-align: center;
+    .footer p {
+      color: #525252;
+      font-size: 13px;
+      margin-bottom: 6px;
     }
-    @media (max-width: 768px) {
+    @media (max-width: 640px) {
+      body {
+        padding: 16px 10px;
+      }
       .container {
-        padding: 25px;
+        padding: 26px 20px;
       }
       h1 {
-        font-size: 26px;
+        font-size: 24px;
       }
       h2 {
-        font-size: 20px;
+        font-size: 18px;
       }
     }
   </style>
 </head>
 <body>
   <div class="container">
-    <div class="header">
-      <div class="logo">
+    <header class="header">
+      <div class="brand">
         <div class="logo-icon">A</div>
         <div>
           <h1>AutFill Privacy Policy</h1>
-          <div class="last-updated">Last Updated: December 2024</div>
+          <div class="meta-row">Effective &amp; Last Updated: December 7, 2026 &middot; Extension v0.1.0</div>
         </div>
       </div>
-    </div>
+    </header>
 
     <div class="highlight-box">
       <h3>Privacy at a Glance</h3>
       <ul>
-        <li><strong>Your data is encrypted locally</strong> with military-grade AES-256-GCM encryption</li>
-        <li><strong>Your password never leaves your device</strong> in plaintext</li>
-        <li><strong>We DO NOT sell your data</strong> to third parties</li>
-        <li><strong>No tracking or analytics</strong> - your autofill history stays private</li>
+        <li><strong>Zero-Knowledge Encryption:</strong> Your profile data is encrypted locally on your device using AES-256-GCM before it is stored in IndexedDB or synced to cloud storage.</li>
+        <li><strong>AI Never Sees Your Personal Values:</strong> AI field matching sends only form field metadata and profile schema field names (never your name, email, phone, address, salary, or other personal values).</li>
+        <li><strong>User-Triggered Only:</strong> AutFill only scans a webpage when you explicitly click <strong>Inspect</strong> and never auto-submits forms or fills passwords, OTPs, CAPTCHAs, payment cards, or consent checkboxes.</li>
+        <li><strong>No Tracking or Data Sales:</strong> No browsing-history collection, no ad pixels, no analytics trackers, and we never sell or rent user data.</li>
       </ul>
     </div>
 
-    <h2>1. Introduction</h2>
+    <h2>1. Overview &amp; Scope</h2>
     <p>
-      AutFill ("we", "our", or "the extension") is committed to protecting your privacy. This Privacy Policy explains how we collect, use, store, and protect your information when you use the AutFill browser extension.
+      AutFill (&ldquo;AutFill&rdquo;, &ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;the Service&rdquo;) is a browser extension and companion cloud-sync backend designed to help you manage your personal, educational, and professional profile privately and fill web forms faster. This Privacy Policy explains exactly what data AutFill processes, how zero-knowledge client-side encryption protects it, what limited third-party services are involved, and the controls available to you.
     </p>
     <p>
-      By using AutFill, you agree to the collection and use of information in accordance with this policy.
+      By creating an account or using the AutFill extension, you acknowledge the practices described in this Privacy Policy and our <a href="terms-of-service.html">Terms of Service</a>.
     </p>
 
-    <h2>2. Information We Collect</h2>
+    <h2>2. Information We Process</h2>
 
-    <h3>2.1 Personal Information You Provide</h3>
-    <p>When you use AutFill, you voluntarily provide the following information:</p>
+    <h3>2.1 Account &amp; Authentication Information</h3>
+    <p>When you register and sign in, our backend processes:</p>
     <ul>
-      <li><strong>Account Information:</strong> Email address and password (for authentication)</li>
-      <li><strong>Profile Data:</strong> Personal information you choose to store for autofill purposes, including but not limited to:
-        <ul>
-          <li>Name, date of birth, contact details</li>
-          <li>Address information</li>
-          <li>Educational background</li>
-          <li>Professional information</li>
-          <li>Any other information you add to your profile</li>
-        </ul>
-      </li>
+      <li><strong>Email Address:</strong> Used as your account identifier, to send 6-digit registration verification OTPs and password-reset links, and to isolate local storage per user.</li>
+      <li><strong>Password Hash:</strong> Your password is salted and hashed on the server using <code>bcryptjs</code>. AutFill never stores your plaintext password on the server or in plaintext browser storage.</li>
+      <li><strong>Verification &amp; Session Metadata:</strong> Hashed single-use OTP codes, hashed password-reset tokens, hashed refresh tokens, active account flags, and timestamps (such as <code>lastLoginAt</code>) for authentication security and rate-limit enforcement.</li>
     </ul>
 
-    <h3>2.2 Automatically Collected Information</h3>
-    <ul>
-      <li><strong>Extension Usage:</strong> We do NOT track which websites you visit or which forms you fill</li>
-      <li><strong>Error Reports:</strong> Technical error logs (if you report a bug) may include non-personal diagnostic information</li>
-    </ul>
-
-    <h3>2.3 Information We DO NOT Collect</h3>
-    <ul>
-      <li>Browsing history or websites you visit</li>
-      <li>Form data you autofill on websites</li>
-      <li>Analytics or usage tracking</li>
-      <li>Cookies or tracking pixels</li>
-    </ul>
-
-    <h2>3. How We Use Your Information</h2>
-    <p>We use your information solely for the following purposes:</p>
-    <ol>
-      <li><strong>Core Functionality:</strong> To provide autofill services by matching your stored profile data to form fields</li>
-      <li><strong>Authentication:</strong> To verify your identity and secure your account</li>
-      <li><strong>Profile Synchronization:</strong> To optionally sync your encrypted profile across devices (if you enable cloud backup)</li>
-      <li><strong>Service Improvement:</strong> To improve AI field matching accuracy (using anonymized field patterns only)</li>
-      <li><strong>Communication:</strong> To send essential service notifications (password resets, security alerts)</li>
-    </ol>
-
-    <h2>4. Data Storage and Encryption</h2>
-
-    <h3>4.1 Local Storage</h3>
+    <h3>2.2 Your Encrypted Profile Vault</h3>
     <p>
-      Your profile data is stored <strong>locally on your device</strong> using IndexedDB (browser storage) and is <strong>encrypted with AES-256-GCM</strong> encryption before being written to storage.
+      Profile details you choose to enter in the AutFill Dashboard (such as contact information, addresses, education history, work experience, compensation/notice details, skills, family names, and portfolio links) are encrypted <strong>on your device</strong> before storage or cloud upload:
     </p>
     <ul>
-      <li>Your password is used to derive an encryption key (never stored)</li>
-      <li>Encrypted data cannot be read without your password</li>
-      <li>Even if someone gains access to your computer, they cannot decrypt your profile without your password</li>
+      <li><strong>Local Storage (IndexedDB):</strong> Encrypted per-user vault data, non-extractable session/device wrapping keys, and local sync version metadata.</li>
+      <li><strong>Cloud Backup (MongoDB):</strong> Stores only the opaque AES-256-GCM encrypted envelope string (<code>encryptedData</code>), a client-computed SHA-256 integrity hash (<code>dataHash</code>), and sync version numbers. Neither AutFill servers nor database administrators can read your decrypted profile.</li>
     </ul>
 
-    <h3>4.2 Cloud Backup (Optional)</h3>
+    <h3>2.3 Form Inspection &amp; Field-Matching Metadata</h3>
     <p>
-      If you choose to enable cloud synchronization:
+      When you click <strong>Inspect</strong> on an active browser tab, AutFill scans visible form controls in that tab to prepare autofill suggestions. Only structural metadata is inspected:
     </p>
     <ul>
-      <li>Your <strong>encrypted</strong> profile is uploaded to our secure servers</li>
-      <li>Encryption happens on your device BEFORE upload</li>
-      <li>We store only the encrypted blob - we cannot decrypt your data</li>
-      <li>Cloud backup is <strong>end-to-end encrypted</strong> (zero-knowledge architecture)</li>
+      <li>Field attributes such as <code>label</code>, <code>placeholder</code>, <code>name</code>, <code>id</code>, <code>type</code>, <code>autocomplete</code>, ARIA attributes, section headings, nearby question text, and dropdown/radio option labels.</li>
+      <li><strong>Automatic Exclusions:</strong> Sensitive controls &mdash; including passwords, OTPs, CAPTCHAs, credit/debit card details, security codes (CVV/CVC), national/bank identifiers (such as Aadhaar, PAN, IFSC, or account numbers), hidden inputs, file inputs, and terms/privacy/marketing consent checkboxes &mdash; are automatically skipped.</li>
     </ul>
 
-    <h2>5. Third-Party Services</h2>
+    <h3>2.4 Information We Do NOT Collect</h3>
+    <ul>
+      <li>We do <strong>not</strong> collect browsing history or continuously monitor pages in the background.</li>
+      <li>We do <strong>not</strong> log or store the values you type or submit on third-party websites.</li>
+      <li>We do <strong>not</strong> use third-party advertising networks, behavioral tracking cookies, or analytics trackers.</li>
+    </ul>
+
+    <h2>3. Encryption Architecture &amp; Security Controls</h2>
+    <p>AutFill protects your profile using <strong>Zero-Knowledge Envelope Encryption (v2)</strong> implemented with the browser&rsquo;s native Web Crypto API:</p>
+    <ul>
+      <li><strong>Profile Encryption:</strong> Each profile is encrypted client-side with <strong>AES-256-GCM</strong> using a unique, randomly generated 256-bit Data Encryption Key (DEK).</li>
+      <li><strong>Key Wrapping:</strong> Your DEK is wrapped using <strong>PBKDF2 (300,000 iterations, SHA-256)</strong> derived from your password, alongside an encrypted backup copy wrapped with a 128-bit <strong>Recovery Key</strong> (<code>AFREC-...</code>) that you can view or copy from your unlocked Overview page.</li>
+      <li><strong>Device-Bound Recovery &amp; Session Isolation:</strong> Non-extractable Web Crypto keys stored in IndexedDB wrap session unlock secrets in <code>chrome.storage.session</code> and enable authorized post-reset vault recovery on the same browser after you sign in with your reset password. Plaintext unlock secrets are cleared from memory and session storage on Lock or Logout.</li>
+      <li><strong>Transport &amp; Account Protections:</strong> Production API traffic uses HTTPS/TLS, HTTP security headers (Helmet), strict CORS origin checks, short-lived JWT access tokens (with rotating refresh tokens), and rate limiting across authentication, OTP resend, password reset, and AI requests.</li>
+    </ul>
+
+    <h2>4. Browser Permissions Explained</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Permission</th>
+          <th>Why AutFill Requests It</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>activeTab</code></td>
+          <td>Grants temporary access strictly to the currently active tab only when you open the extension and click to inspect or fill a form.</td>
+        </tr>
+        <tr>
+          <td><code>scripting</code></td>
+          <td>Runs the form-inspection and user-approved autofill routines inside the active tab&rsquo;s frames after you trigger them.</td>
+        </tr>
+        <tr>
+          <td><code>storage</code></td>
+          <td>Stores session tokens, wrapped session lock state (<code>chrome.storage.session</code>), rotating refresh tokens, and local field-mapping caches (<code>chrome.storage.local</code>).</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      AutFill intentionally requests <strong>no</strong> broad host permissions (<code>host_permissions: []</code>) and does not request <code>history</code>, <code>bookmarks</code>, or <code>webNavigation</code> permissions.
+    </p>
+
+    <h2>5. Third-Party Service Providers</h2>
 
     <h3>5.1 AI Field Matching (Groq API)</h3>
     <p>
-      AutFill uses Groq AI to intelligently match form fields. When using this feature:
+      To match unfamiliar form questions to your profile schema, AutFill sends a single request per inspection (excluding fields already resolved from local cache) to our backend, which checks an anonymized shared field-mapping cache and calls the Groq API only for uncached fields:
     </p>
     <ul>
-      <li><strong>What we send:</strong> Field labels, placeholders, and your profile data (name, email, etc.)</li>
-      <li><strong>Purpose:</strong> To determine which profile field matches which form field</li>
-      <li><strong>Data retention:</strong> Groq processes requests transiently and does not store your personal data</li>
-      <li><strong>Optimization:</strong> We cache AI responses locally to minimize API calls and costs</li>
+      <li><strong>What is sent:</strong> Sanitized form-field metadata (labels, placeholders, input types, option labels) and your profile <em>schema field names and value types</em> (for example, <code>basic.firstName</code>).</li>
+      <li><strong>What is never sent:</strong> Your actual personal profile values (such as your real name, email address, phone number, address, salary, or answers), your website URL/history, or your user ID.</li>
+      <li><strong>Local Value Resolution:</strong> Returned mapping instructions (such as direct match, concatenation, or age calculation) are resolved locally inside your browser for your review before any field is filled.</li>
     </ul>
+
+    <h3>5.2 Database, Hosting &amp; Transactional Email</h3>
+    <ul>
+      <li><strong>MongoDB (Atlas):</strong> Stores account records (<code>User</code>), encrypted zero-knowledge profile envelopes (<code>Profile</code>), and anonymous shared field-mapping patterns (<code>FieldMapping</code>).</li>
+      <li><strong>Brevo (Email Delivery):</strong> Delivers strictly transactional emails &mdash; 6-digit registration verification OTPs and single-use password-reset links &mdash; to your registered email address.</li>
+      <li><strong>Backend Hosting:</strong> Hosts the AutFill API over HTTPS to serve authentication, encrypted blob synchronization, and AI field-matching requests.</li>
+    </ul>
+
+    <h2>6. Data Caching &amp; Retention</h2>
+    <ul>
+      <li><strong>Account &amp; Encrypted Profile:</strong> Retained while your account remains active so you can sync across sessions.</li>
+      <li><strong>Shared Field Mapping Cache:</strong> Stores only SHA-256 fingerprints of generic field attributes paired with schema paths (containing <em>zero</em> website URLs, user IDs, or personal values). Matched mappings automatically expire via MongoDB TTL after <strong>90 days</strong>, and unmatched entries expire after <strong>7 days</strong>.</li>
+      <li><strong>Local Browser Mapping Cache:</strong> Cached field-to-path hints are stored locally in <code>chrome.storage.local</code> (capped locally, no website URLs or personal values) and can be cleared anytime by removing or resetting the extension.</li>
+      <li><strong>Deletion:</strong> You may permanently delete your cloud-synced and local profile vault at any time from the extension or via the authenticated profile deletion endpoint (<code>DELETE /api/profile</code>). Uninstalling the extension removes all local IndexedDB and <code>chrome.storage</code> data from your browser.</li>
+    </ul>
+
+    <h2>7. Your Rights &amp; Controls</h2>
+    <ul>
+      <li><strong>Access, Edit &amp; Portability:</strong> View and edit all stored profile fields in the Dashboard and export an encrypted JSON backup anytime.</li>
+      <li><strong>Lock Control:</strong> Lock your profile vault at any time from the extension popup; both the Popup and Dashboard stay locked after login or logout until unlocked by you.</li>
+      <li><strong>Account &amp; Data Erasure:</strong> Permanently delete your encrypted profile data from both local storage and cloud servers.</li>
+      <li><strong>Regional Privacy Compliance:</strong> AutFill is engineered for data minimization and user control in alignment with GDPR, CCPA, and Chrome Web Store User Data Privacy requirements.</li>
+    </ul>
+
+    <h2>8. Children&rsquo;s Privacy</h2>
     <p>
-      <strong>Note:</strong> AI matching is optional. You can manually select field mappings without using AI.
+      AutFill is not directed to individuals under the age of 13 (or the minimum digital consent age in your jurisdiction), and we do not knowingly collect personal information from children.
     </p>
 
-    <h3>5.2 Database Services</h3>
-    <ul>
-      <li><strong>PostgreSQL:</strong> Stores account credentials (email, hashed password) and authentication tokens</li>
-      <li><strong>MongoDB:</strong> Caches AI field matching results (anonymized field patterns only - no personal data)</li>
-    </ul>
-
-    <h2>6. Data Sharing and Disclosure</h2>
-
-    <h3>6.1 We DO NOT Sell Your Data</h3>
+    <h2>9. Changes to This Policy</h2>
     <p>
-      <strong>We do not, and will never, sell, rent, or trade your personal information to third parties for marketing purposes.</strong>
+      We may update this Privacy Policy to reflect improvements, architectural updates, or legal requirements. Any updates will be published with a revised &ldquo;Last Updated&rdquo; date. Continued use of AutFill after updates take effect indicates acceptance of the revised policy.
     </p>
 
-    <h3>6.2 Limited Disclosure Scenarios</h3>
-    <p>We may disclose your information only in these specific circumstances:</p>
-    <ul>
-      <li><strong>Legal Requirements:</strong> If required by law, court order, or government request</li>
-      <li><strong>Security Threats:</strong> To protect against fraud, security breaches, or illegal activity</li>
-      <li><strong>Service Providers:</strong> To trusted third parties who assist in operating our service (hosting providers, etc.) under strict confidentiality agreements</li>
-    </ul>
-
-    <h2>7. Data Retention</h2>
-    <ul>
-      <li><strong>Active Accounts:</strong> Your data is retained as long as your account is active</li>
-      <li><strong>Account Deletion:</strong> When you delete your account, all data (profile, encrypted backups) is permanently deleted within 30 days</li>
-      <li><strong>AI Cache:</strong> Anonymized field matching patterns expire after 30 days</li>
-    </ul>
-
-    <h2>8. Your Rights and Choices</h2>
-
-    <h3>8.1 Access and Control</h3>
-    <p>You have the right to:</p>
-    <ul>
-      <li><strong>Access:</strong> View all data stored in your profile at any time</li>
-      <li><strong>Edit:</strong> Modify or update your profile information</li>
-      <li><strong>Export:</strong> Download an encrypted backup of your profile</li>
-      <li><strong>Delete:</strong> Permanently delete your account and all associated data</li>
-    </ul>
-
-    <h3>8.2 Privacy Controls</h3>
-    <ul>
-      <li><strong>Disable Cloud Sync:</strong> Keep your data local-only (never uploaded)</li>
-      <li><strong>Manual Field Mapping:</strong> Opt out of AI field matching</li>
-      <li><strong>Lock Profile:</strong> Encrypt and lock your profile when not in use</li>
-    </ul>
-
-    <h2>9. Security Measures</h2>
-    <p>We implement industry-standard security practices:</p>
-    <ul>
-      <li><strong>Encryption:</strong> AES-256-GCM for profile data, TLS/HTTPS for data in transit</li>
-      <li><strong>Password Security:</strong> Passwords are hashed with bcrypt (never stored in plaintext)</li>
-      <li><strong>Key Derivation:</strong> PBKDF2 with 300,000 iterations to derive encryption keys</li>
-      <li><strong>Token Security:</strong> JWT tokens with short expiration and automatic rotation</li>
-      <li><strong>Rate Limiting:</strong> Protection against brute-force attacks (5 failed login attempts = 15-minute lockout)</li>
-    </ul>
-
-    <h2>10. Children's Privacy</h2>
-    <p>
-      AutFill is not intended for children under 13 years of age. We do not knowingly collect personal information from children. If you believe a child has provided us with personal data, please contact us immediately.
-    </p>
-
-    <h2>11. International Users</h2>
-    <p>
-      AutFill is operated globally. If you use the extension from outside your country of residence, your information may be transferred to and processed in countries where our servers are located. By using AutFill, you consent to such transfers.
-    </p>
-
-    <h2>12. Changes to This Privacy Policy</h2>
-    <p>
-      We may update this Privacy Policy from time to time. Changes will be posted on this page with an updated "Last Updated" date. Continued use of AutFill after changes constitutes acceptance of the updated policy.
-    </p>
-    <p>
-      <strong>Major changes will be communicated via:</strong>
-    </p>
-    <ul>
-      <li>Extension update notification</li>
-      <li>Email to registered users (if applicable)</li>
-    </ul>
-
-    <h2>13. Contact Us</h2>
-    <div class="contact-info">
-      <p><strong>Have questions about privacy?</strong></p>
-      <p>Email: <a href="mailto:privacy@autfill.example.com">privacy@autfill.example.com</a></p>
-      <p>Security Issues: <a href="mailto:security@autfill.example.com">security@autfill.example.com</a></p>
-      <p>General Support: <a href="mailto:support@autfill.example.com">support@autfill.example.com</a></p>
-    </div>
-
-    <h2>14. Compliance</h2>
-    <p>
-      AutFill is designed to comply with:
-    </p>
-    <ul>
-      <li><strong>GDPR</strong> (General Data Protection Regulation) - for EU users</li>
-      <li><strong>CCPA</strong> (California Consumer Privacy Act) - for California residents</li>
-      <li><strong>Chrome Web Store Developer Program Policies</strong></li>
-    </ul>
-
-    <div class="highlight-box">
-      <h3>Your Privacy Matters</h3>
+    <h2>10. Contact &amp; Security Reporting</h2>
+    <div class="contact-card">
+      <p><strong>Questions, Data Requests, or Security Reports:</strong></p>
       <p>
-        We built AutFill with privacy as a core principle, not an afterthought. Your data is yours, encrypted on your device, and under your control. We're committed to keeping it that way.
+        For privacy inquiries, data deletion assistance, or responsible security vulnerability disclosure, please open a report through our official project repository at
+        <a href="https://github.com/tharun-y/AutFill" target="_blank" rel="noopener noreferrer">github.com/tharun-y/AutFill</a>
+        or reply to the sender address listed in your AutFill verification emails.
       </p>
     </div>
 
-    <div class="footer">
-      <p>&copy; 2024 AutFill. All rights reserved.</p>
-      <p>One Profile. Every Form. Zero Repetition.</p>
-    </div>
+    <footer class="footer">
+      <p>&copy; 2026 AutFill. All rights reserved.</p>
+      <p><a href="privacy-policy.html">Privacy Policy</a> &middot; <a href="terms-of-service.html">Terms of Service</a></p>
+    </footer>
   </div>
 </body>
 </html>

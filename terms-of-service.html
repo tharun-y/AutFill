@@ -1,332 +1,284 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Terms of Service - AutFill</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Terms of Service — AutFill</title>
   <style>
-    * {
+    *, *::before, *::after {
       margin: 0;
       padding: 0;
       box-sizing: border-box;
     }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-      line-height: 1.6;
-      color: #1a1a1a;
-      background: #ffffff;
-      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+      line-height: 1.65;
+      color: #171717;
+      background: #fafafa;
+      padding: 32px 16px;
     }
     .container {
-      max-width: 800px;
+      max-width: 820px;
       margin: 0 auto;
-      background: white;
-      padding: 40px;
+      background: #ffffff;
+      padding: 44px 48px;
+      border: 1px solid #e5e5e5;
       border-radius: 8px;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
     }
     .header {
-      border-bottom: 2px solid #000;
-      padding-bottom: 20px;
-      margin-bottom: 30px;
+      border-bottom: 2px solid #000000;
+      padding-bottom: 22px;
+      margin-bottom: 28px;
     }
-    .logo {
+    .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
-      margin-bottom: 10px;
+      gap: 14px;
     }
     .logo-icon {
-      width: 40px;
-      height: 40px;
-      background: #000;
-      color: white;
+      width: 42px;
+      height: 42px;
+      background: #000000;
+      color: #ffffff;
       display: flex;
       align-items: center;
       justify-content: center;
       border-radius: 6px;
-      font-weight: bold;
+      font-weight: 700;
       font-size: 20px;
+      flex-shrink: 0;
     }
     h1 {
-      font-size: 32px;
+      font-size: 28px;
       font-weight: 700;
-      color: #000;
-      margin-bottom: 10px;
+      letter-spacing: -0.02em;
+      color: #000000;
+      line-height: 1.2;
     }
-    .last-updated {
-      color: #666;
-      font-size: 14px;
-      margin-top: 10px;
+    .meta-row {
+      margin-top: 6px;
+      font-size: 13px;
+      color: #525252;
     }
     h2 {
-      font-size: 24px;
+      font-size: 20px;
       font-weight: 600;
-      color: #000;
-      margin-top: 40px;
-      margin-bottom: 15px;
+      color: #000000;
+      margin-top: 36px;
+      margin-bottom: 12px;
       padding-bottom: 8px;
       border-bottom: 1px solid #e5e5e5;
     }
     h3 {
-      font-size: 18px;
+      font-size: 16px;
       font-weight: 600;
-      color: #000;
-      margin-top: 25px;
-      margin-bottom: 10px;
+      color: #000000;
+      margin-top: 20px;
+      margin-bottom: 8px;
     }
     p {
-      margin-bottom: 15px;
-      color: #333;
+      margin-bottom: 14px;
+      color: #262626;
+      font-size: 15px;
     }
     ul, ol {
-      margin-bottom: 15px;
-      padding-left: 25px;
+      margin-bottom: 14px;
+      padding-left: 22px;
     }
     li {
-      margin-bottom: 8px;
-      color: #333;
+      margin-bottom: 7px;
+      color: #262626;
+      font-size: 15px;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      background: #f5f5f5;
+      border: 1px solid #e5e5e5;
+      border-radius: 4px;
+      padding: 1px 5px;
+      color: #000000;
     }
     .highlight-box {
       background: #f5f5f5;
-      border-left: 4px solid #000;
-      padding: 20px;
-      margin: 25px 0;
+      border-left: 4px solid #000000;
+      padding: 18px 20px;
+      margin: 24px 0;
       border-radius: 4px;
     }
+    .highlight-box p:last-child,
+    .highlight-box ul:last-child {
+      margin-bottom: 0;
+    }
     strong {
-      color: #000;
+      color: #000000;
       font-weight: 600;
     }
     a {
-      color: #000;
+      color: #000000;
       text-decoration: underline;
     }
     a:hover {
-      color: #333;
+      color: #525252;
+    }
+    .contact-card {
+      background: #f5f5f5;
+      border: 1px solid #e5e5e5;
+      padding: 18px 20px;
+      border-radius: 6px;
+      margin: 16px 0;
+    }
+    .contact-card p:last-child {
+      margin-bottom: 0;
     }
     .footer {
-      margin-top: 50px;
-      padding-top: 30px;
-      border-top: 2px solid #e5e5e5;
+      margin-top: 44px;
+      padding-top: 24px;
+      border-top: 1px solid #e5e5e5;
       text-align: center;
-      color: #666;
-      font-size: 14px;
+      color: #525252;
+      font-size: 13px;
     }
-    @media (max-width: 768px) {
+    .footer p {
+      color: #525252;
+      font-size: 13px;
+      margin-bottom: 6px;
+    }
+    @media (max-width: 640px) {
+      body {
+        padding: 16px 10px;
+      }
       .container {
-        padding: 25px;
+        padding: 26px 20px;
       }
       h1 {
-        font-size: 26px;
+        font-size: 24px;
       }
       h2 {
-        font-size: 20px;
+        font-size: 18px;
       }
     }
   </style>
 </head>
 <body>
   <div class="container">
-    <div class="header">
-      <div class="logo">
+    <header class="header">
+      <div class="brand">
         <div class="logo-icon">A</div>
         <div>
           <h1>AutFill Terms of Service</h1>
-          <div class="last-updated">Last Updated: December 2024</div>
+          <div class="meta-row">Effective &amp; Last Updated: December 7, 2026 &middot; Extension v0.1.0</div>
         </div>
       </div>
-    </div>
+    </header>
 
     <div class="highlight-box">
-      <p><strong>By using AutFill, you agree to these terms. Please read them carefully.</strong></p>
+      <p><strong>Summary:</strong> AutFill is a personal productivity tool that encrypts your profile on your device and helps you review and fill web forms. AutFill never submits forms automatically &mdash; you are always responsible for verifying filled values before submitting any form.</p>
     </div>
 
     <h2>1. Acceptance of Terms</h2>
     <p>
-      By installing, accessing, or using the AutFill browser extension ("the Service"), you agree to be bound by these Terms of Service ("Terms"). If you do not agree to these Terms, do not use the Service.
+      By installing, accessing, or using the AutFill browser extension, dashboard, or backend synchronization API (collectively, &ldquo;the Service&rdquo;), you agree to be bound by these Terms of Service (&ldquo;Terms&rdquo;) and our <a href="privacy-policy.html">Privacy Policy</a>. If you do not agree to these Terms, do not install or use the Service.
     </p>
 
-    <h2>2. Description of Service</h2>
+    <h2>2. Eligibility &amp; Description of Service</h2>
     <p>
-      AutFill is a browser extension that provides intelligent form autofill functionality. The Service allows you to:
+      You must be at least 13 years old (or the minimum legal age in your jurisdiction) to create an account. AutFill provides tools that allow you to:
     </p>
     <ul>
-      <li>Store personal information in an encrypted profile</li>
-      <li>Automatically fill form fields on websites</li>
-      <li>Sync your encrypted profile across devices (optional)</li>
-      <li>Use AI-powered field matching for improved accuracy</li>
+      <li>Store personal, academic, and professional profile details inside an encrypted local browser vault (IndexedDB).</li>
+      <li>Synchronize your client-side encrypted vault across sessions using our zero-knowledge cloud backup API.</li>
+      <li>Inspect visible webpage form controls on demand and receive privacy-preserving AI/schema matching suggestions.</li>
+      <li>Review, approve, reject, and insert suggested values into compatible webpage inputs, dropdowns, radio groups, and checkboxes.</li>
     </ul>
 
-    <h2>3. User Responsibilities</h2>
-
-    <h3>3.1 Account Security</h3>
-    <p>You are responsible for:</p>
+    <h2>3. Account Security &amp; Recovery Responsibility</h2>
     <ul>
-      <li>Maintaining the confidentiality of your password</li>
-      <li>All activities that occur under your account</li>
-      <li>Notifying us immediately of any unauthorized access</li>
-      <li>Using a strong, unique password</li>
+      <li><strong>Credentials &amp; Email Access:</strong> You are responsible for maintaining the confidentiality of your password and securing your registered email inbox (used for 6-digit OTP verification and single-use password reset links).</li>
+      <li><strong>Zero-Knowledge Recovery Limits:</strong> Because AutFill cannot decrypt your cloud profile on the server, you are responsible for keeping a backup of your <strong>Recovery Key</strong> (<code>AFREC-...</code>, accessible from the unlocked Dashboard Overview) and/or encrypted profile exports. While AutFill supports trusted same-browser recovery after an email password reset, wiping browser storage or losing access to both your password and Recovery Key on a new device may make previously encrypted vault data unrecoverable.</li>
+      <li><strong>Account Integrity:</strong> You agree to notify us promptly if you suspect unauthorized access to your account.</li>
     </ul>
 
-    <h3>3.2 Accurate Information</h3>
-    <ul>
-      <li>You must provide accurate information in your profile</li>
-      <li>You are responsible for reviewing autofilled data before submitting forms</li>
-      <li>AutFill is a tool to assist you - final verification is your responsibility</li>
-    </ul>
-
-    <h3>3.3 Acceptable Use</h3>
-    <p>You agree NOT to:</p>
-    <ul>
-      <li>Use AutFill for illegal purposes or fraud</li>
-      <li>Attempt to reverse engineer, decompile, or hack the Service</li>
-      <li>Store illegal, harmful, or malicious content in your profile</li>
-      <li>Abuse or overload our servers with excessive requests</li>
-      <li>Share your account with others</li>
-    </ul>
-
-    <h2>4. Data and Privacy</h2>
-    <p>
-      Your use of AutFill is also governed by our <a href="privacy-policy.html">Privacy Policy</a>. Key points:
-    </p>
-    <ul>
-      <li>Your profile data is encrypted locally on your device</li>
-      <li>We cannot access your unencrypted profile data</li>
-      <li>You are responsible for backing up your data</li>
-      <li>If you forget your password, we cannot recover your encrypted profile</li>
-    </ul>
-
-    <h2>5. Service Availability</h2>
-
-    <h3>5.1 No Warranty</h3>
-    <p>
-      AutFill is provided "AS IS" and "AS AVAILABLE" without any warranties, express or implied. We do not guarantee:
-    </p>
-    <ul>
-      <li>Uninterrupted or error-free service</li>
-      <li>100% accurate form field matching</li>
-      <li>Compatibility with all websites</li>
-      <li>That bugs or errors will be corrected</li>
-    </ul>
-
-    <h3>5.2 Maintenance and Updates</h3>
-    <p>
-      We reserve the right to:
-    </p>
-    <ul>
-      <li>Modify, suspend, or discontinue the Service at any time</li>
-      <li>Perform scheduled or emergency maintenance</li>
-      <li>Update the extension without prior notice</li>
-    </ul>
-
-    <h2>6. Limitation of Liability</h2>
-    <p>
-      <strong>To the maximum extent permitted by law:</strong>
-    </p>
-    <ul>
-      <li>We are NOT liable for any damages arising from use or inability to use the Service</li>
-      <li>We are NOT responsible for incorrect autofill data or form submission errors</li>
-      <li>We are NOT liable for data loss if you forget your password</li>
-      <li>Total liability shall not exceed the amount you paid for the Service (if any)</li>
-    </ul>
-
-    <h2>7. Third-Party Services</h2>
-    <p>
-      AutFill integrates with third-party services (AI, hosting, etc.). We are not responsible for:
-    </p>
-    <ul>
-      <li>Third-party service availability or performance</li>
-      <li>Third-party terms of service or privacy policies</li>
-      <li>Changes or discontinuation of third-party APIs</li>
-    </ul>
-
-    <h2>8. User Content</h2>
-    <p>
-      The information you store in AutFill ("User Content") remains yours. By using the Service:
-    </p>
-    <ul>
-      <li>You grant us a license to store and process your encrypted User Content to provide the Service</li>
-      <li>You represent that you have the right to store and use all User Content</li>
-      <li>We do not claim ownership of your User Content</li>
-    </ul>
-
-    <h2>9. Intellectual Property</h2>
-    <p>
-      The AutFill extension, including its code, design, and trademarks, is owned by us and protected by copyright and intellectual property laws. You may not:
-    </p>
-    <ul>
-      <li>Copy, modify, or distribute the extension code</li>
-      <li>Use our trademarks without permission</li>
-      <li>Create derivative works based on AutFill</li>
-    </ul>
-
-    <h2>10. Termination</h2>
-
-    <h3>10.1 By You</h3>
-    <p>You may stop using AutFill at any time by:</p>
-    <ul>
-      <li>Uninstalling the extension</li>
-      <li>Deleting your account from the dashboard</li>
-    </ul>
-
-    <h3>10.2 By Us</h3>
-    <p>We may suspend or terminate your account if:</p>
-    <ul>
-      <li>You violate these Terms</li>
-      <li>You engage in fraudulent or illegal activity</li>
-      <li>Your account has been inactive for 2+ years</li>
-    </ul>
-
-    <h3>10.3 Effect of Termination</h3>
-    <ul>
-      <li>Your right to use the Service ceases immediately</li>
-      <li>Your data may be deleted after 30 days</li>
-      <li>Provisions regarding liability and intellectual property survive termination</li>
-    </ul>
-
-    <h2>11. Changes to Terms</h2>
-    <p>
-      We may update these Terms from time to time. Changes will be effective when posted. Continued use of AutFill after changes constitutes acceptance of the new Terms.
-    </p>
-
-    <h2>12. Disclaimer for Form Submissions</h2>
+    <h2>4. User Review &amp; Form Submission Disclaimer</h2>
     <div class="highlight-box">
-      <p><strong>IMPORTANT:</strong></p>
-      <p>
-        AutFill assists with filling forms but does NOT automatically submit them. You must:
-      </p>
+      <p><strong>IMPORTANT &mdash; Manual Verification Required:</strong></p>
       <ul>
-        <li>Review all autofilled information before submitting any form</li>
-        <li>Verify accuracy, especially for legal, financial, or official documents</li>
-        <li>Understand that you are responsible for all form submissions</li>
+        <li>AutFill assists you by mapping and populating form fields, but <strong>never automatically submits forms</strong> on your behalf.</li>
+        <li>Form layouts, custom UI frameworks, and AI field-matching suggestions may occasionally misinterpret or omit fields.</li>
+        <li>You are solely responsible for reviewing and confirming every filled value (especially in job applications, legal filings, academic records, tax/financial forms, or checkout pages) before clicking submit on any third-party site.</li>
       </ul>
-      <p>
-        <strong>AutFill is not liable for errors in autofilled data or consequences of form submissions.</strong>
-      </p>
     </div>
 
-    <h2>13. Governing Law</h2>
-    <p>
-      These Terms are governed by the laws of [Your Jurisdiction], without regard to conflict of law principles. Any disputes shall be resolved in the courts of [Your Jurisdiction].
-    </p>
-
-    <h2>14. Contact Information</h2>
-    <p>For questions about these Terms, contact us at:</p>
+    <h2>5. Acceptable Use</h2>
+    <p>You agree to use AutFill only for lawful personal or authorized purposes. You agree <strong>not</strong> to:</p>
     <ul>
-      <li>Email: <a href="mailto:support@autfill.example.com">support@autfill.example.com</a></li>
-      <li>Legal: <a href="mailto:legal@autfill.example.com">legal@autfill.example.com</a></li>
+      <li>Use AutFill for fraud, misrepresentation, automated spam submissions, or unlawful scraping/abuse of third-party websites.</li>
+      <li>Bypass or attempt to bypass authentication, rate limits, CORS restrictions, or security controls on the AutFill backend.</li>
+      <li>Interfere with service availability or send automated bulk traffic designed to overload API or AI matching endpoints.</li>
+      <li>Attempt to extract, probe, or exploit other users&rsquo; accounts or encrypted records.</li>
     </ul>
 
-    <h2>15. Severability</h2>
+    <h2>6. Privacy &amp; Your Content</h2>
     <p>
-      If any provision of these Terms is found to be invalid or unenforceable, the remaining provisions shall continue in full force and effect.
+      All profile information you store in AutFill (&ldquo;User Content&rdquo;) belongs strictly to you. We claim no ownership over your User Content. By using cloud sync, you grant AutFill only the limited technical right to store and transmit your already-encrypted vault ciphertext and handle account authentication as described in our <a href="privacy-policy.html">Privacy Policy</a>.
     </p>
 
-    <div class="footer">
-      <p>&copy; 2024 AutFill. All rights reserved.</p>
-      <p><a href="privacy-policy.html">Privacy Policy</a> | <a href="terms-of-service.html">Terms of Service</a></p>
+    <h2>7. Third-Party Websites &amp; Services</h2>
+    <ul>
+      <li>AutFill operates alongside third-party websites you visit as well as third-party infrastructure providers (such as Groq for schema-only field matching, MongoDB Atlas for database storage, and Brevo for transactional email).</li>
+      <li>We do not control, endorse, or guarantee the uptime, security, accuracy, or terms of third-party websites or external service providers.</li>
+    </ul>
+
+    <h2>8. Intellectual Property</h2>
+    <p>
+      The AutFill name, branding, interface design, extension source code, and documentation are protected by applicable copyright and intellectual property laws. Except where explicitly permitted by an open-source license in the project repository, you may not redistribute, resell, or misrepresent AutFill as your own product.
+    </p>
+
+    <h2>9. Service Availability &amp; Modifications</h2>
+    <p>
+      AutFill is provided on an <strong>&ldquo;AS IS&rdquo;</strong> and <strong>&ldquo;AS AVAILABLE&rdquo;</strong> basis without warranties of any kind, express or implied, including warranties of merchantability, fitness for a particular purpose, or uninterrupted compatibility with every third-party web form. We may update, modify, suspend, or discontinue features of the Service (including AI matching limits or endpoint availability) at any time for maintenance, security, or operational reasons.
+    </p>
+
+    <h2>10. Limitation of Liability</h2>
+    <p>
+      <strong>To the fullest extent permitted by applicable law:</strong>
+    </p>
+    <ul>
+      <li>AutFill and its maintainers shall not be liable for any indirect, incidental, special, consequential, or punitive damages, including lost job opportunities, missed deadlines, inaccurate form submissions, or loss of unrecoverable encrypted data.</li>
+      <li>In no event shall aggregate liability arising out of or relating to the Service exceed the total fees you have paid to AutFill for the Service in the preceding twelve (12) months (or USD $0 if using the free Service).</li>
+    </ul>
+
+    <h2>11. Termination &amp; Deletion</h2>
+    <ul>
+      <li><strong>By You:</strong> You may stop using AutFill anytime by deleting your profile data (<code>DELETE /api/profile</code> in the Dashboard/extension) and uninstalling the browser extension.</li>
+      <li><strong>By Us:</strong> We may suspend or terminate accounts involved in abuse, security threats, or violations of these Terms.</li>
+      <li>Sections concerning ownership, disclaimers, limitation of liability, and governing law survive termination.</li>
+    </ul>
+
+    <h2>12. Changes to These Terms</h2>
+    <p>
+      We may revise these Terms periodically. Updated Terms become effective when posted with an updated &ldquo;Last Updated&rdquo; date. Continuing to use AutFill after revised Terms are posted constitutes your acceptance of the updated Terms.
+    </p>
+
+    <h2>13. Governing Law &amp; Severability</h2>
+    <p>
+      These Terms are governed by the applicable laws of the jurisdiction in which the AutFill service operator is established, without regard to conflict-of-law principles. If any provision of these Terms is held unenforceable, the remaining provisions will remain in full force and effect.
+    </p>
+
+    <h2>14. Contact</h2>
+    <div class="contact-card">
+      <p><strong>Questions About These Terms:</strong></p>
+      <p>
+        Please reach out via the official repository at
+        <a href="https://github.com/tharun-y/AutFill" target="_blank" rel="noopener noreferrer">github.com/tharun-y/AutFill</a>
+        or reply to the official transactional email address configured for your AutFill deployment.
+      </p>
     </div>
+
+    <footer class="footer">
+      <p>&copy; 2026 AutFill. All rights reserved.</p>
+      <p><a href="privacy-policy.html">Privacy Policy</a> &middot; <a href="terms-of-service.html">Terms of Service</a></p>
+    </footer>
   </div>
 </body>
 </html>
